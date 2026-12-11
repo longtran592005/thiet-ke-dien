@@ -71,6 +71,17 @@ export function canDeleteProject(
   return false;
 }
 
+/** Chỉ chủ dự án hoặc admin được sửa bản vẽ (áp dụng cho API lưu bản vẽ Phần 1). */
+export function canEditProjectDrawing(
+  role: Role,
+  userId: string,
+  ownerId: string | null,
+): boolean {
+  if (role === "admin") return true;
+  if (role === "engineer") return ownerId === userId;
+  return false;
+}
+
 /** Chỉ admin được đổi vai trò của người khác; không ai tự đổi vai trò mình. */
 export function canChangeUserRole(
   actorRole: Role,
