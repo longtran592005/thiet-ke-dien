@@ -39,8 +39,8 @@ describe("resolveDatabaseUrls", () => {
   it("ở môi trường remote thì bỏ qua giá trị localhost import nhầm", () => {
     const resolved = resolveDatabaseUrls(
       {
-        DATABASE_URL: "postgresql://postgres@127.0.0.1:5433/thiet_ke_dien",
-        DATABASE_URL_UNPOOLED: "postgresql://postgres@127.0.0.1:5433/thiet_ke_dien",
+        DATABASE_URL: "postgresql://postgres@127.0.0.1:5444/app_test",
+        DATABASE_URL_UNPOOLED: "postgresql://postgres@127.0.0.1:5444/app_test",
         THIET_KE_DIEN_POSTGRES_URL: "postgresql://pooled-neon",
         THIET_KE_DIEN_POSTGRES_URL_NON_POOLING: "postgresql://direct-neon",
       },
@@ -53,10 +53,10 @@ describe("resolveDatabaseUrls", () => {
 
   it("local vẫn dùng được chuỗi localhost", () => {
     const resolved = resolveDatabaseUrls({
-      DATABASE_URL: "postgresql://postgres@127.0.0.1:5433/thiet_ke_dien",
+      DATABASE_URL: "postgresql://postgres@127.0.0.1:5444/app_test",
     });
 
-    expect(resolved.pooled).toContain("127.0.0.1:5433");
+    expect(resolved.pooled).toContain("127.0.0.1:5444");
     expect(resolved.direct).toBeUndefined();
   });
 

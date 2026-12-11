@@ -9,6 +9,10 @@ import {
   getLockoutInfo,
   recordLoginFailure,
 } from "@/lib/auth/login-attempts";
+import {
+  ensureDemoAdminCredential,
+  isDemoLoginEnabled,
+} from "@/lib/auth/demo-admin";
 import { createSignupTicket, deleteSignupTicket, releaseInvite, claimInvite } from "@/lib/invites/service";
 import type { FormState } from "@/lib/forms";
 import {
@@ -158,4 +162,28 @@ export async function loginAction(
 export async function logoutAction(): Promise<void> {
   await auth.api.signOut({ headers: await headers() });
   redirect("/dang-nhap");
+}
+
+/**
+ * Đăng nhập một chạm vào tài khoản admin demo (chỉ môi trường học tập).
+ * Chỉ chạy khi DEMO_ADMIN_ENABLED=1; mật khẩu được sinh ngẫu nhiên phía server
+ * trong đúng request này nên không tồn tại trong code, git hay log.
+ */
+export async function demoAdminLoginAction(): Promise<void> {
+  if (!isDemoLoginEnabled(process.env)) {
+    redirect("/dang-nhap");
+  }
+
+  try {
+    const credential = await ensureDemoAdminCredential();
+    await auth.api.signInEmail({
+      body: credential,
+      headers: await headers(),
+    });
+  } catch (error) {
+    console.error("[auth] demo login failed", authErrorCode(error) ?? "unknown");
+    redirect("/dang-nhap");
+  }
+
+  redirect("/du-an");
 }

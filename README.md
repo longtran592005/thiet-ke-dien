@@ -195,6 +195,7 @@ Neon khác nhau nên mọi chuỗi kết nối/secret dưới đây cũng khác 
 | `BETTER_AUTH_URL` | URL công khai của ứng dụng | Production: `https://<miền-của-bạn>`. Preview: để trống (ứng dụng tự suy từ request) hoặc đặt URL preview cố định; nếu đăng nhập báo “Invalid origin” thì bổ sung origin cụ thể ở biến dưới |
 | `BETTER_AUTH_TRUSTED_ORIGINS` | Origin được phép gọi API đăng nhập (chống CSRF) | Preview: mẫu wildcard `https://*-<team-slug>.vercel.app` (thay `<team-slug>` bằng slug team Vercel thật, xem URL preview đầu tiên). Production: để trống nếu chỉ dùng miền chính |
 | `BLOB_READ_WRITE_TOKEN` | Token Vercel Blob (tải tệp riêng tư) | Vercel → Storage → Blob. Chỉ cần từ Giai đoạn 2 |
+| `DEMO_ADMIN_ENABLED` | Bật nút “Đăng nhập admin demo” một chạm ở trang đăng nhập | Chỉ đặt `1` cho môi trường học tập/trình diễn (Production của dự án học tập này). Mật khẩu demo do server tự sinh mỗi lần bấm — không khai báo mật khẩu ở đây, không bật trên hệ thống dữ liệu thật |
 
 Đặt `ADMIN_EMAIL` / `ADMIN_PASSWORD` / `ADMIN_NAME` ở phạm vi **Production** cho lần
 deploy đầu: build script dùng chúng để tạo quản trị viên đầu tiên **chỉ khi hệ thống
