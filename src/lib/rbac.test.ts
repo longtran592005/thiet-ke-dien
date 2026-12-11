@@ -4,6 +4,7 @@ import {
   canChangeUserRole,
   canDeleteProject,
   canEditProjectDrawing,
+  canModifyProject,
   CAPABILITIES,
   parseRole,
   ROLES,
@@ -92,5 +93,12 @@ describe("quyền sửa bản vẽ theo chủ dự án (Phần 1)", () => {
 
   it("chỉ xem không sửa được bản vẽ kể cả của mình", () => {
     expect(canEditProjectDrawing("viewer", "user-1", "user-1")).toBe(false);
+  });
+
+  it("canModifyProject cùng quy tắc chủ/admin cho đổi tên dự án", () => {
+    expect(canModifyProject("admin", "a", "owner")).toBe(true);
+    expect(canModifyProject("engineer", "u1", "u1")).toBe(true);
+    expect(canModifyProject("engineer", "u1", "u2")).toBe(false);
+    expect(canModifyProject("viewer", "u1", "u1")).toBe(false);
   });
 });

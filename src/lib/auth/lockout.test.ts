@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  delayRemainingSeconds,
+  emailDelayMs,
   isLocked,
   LOCKOUT_DURATION_MS,
   MAX_FAILED_ATTEMPTS,
+  MAX_FAILED_PER_IP,
   nextFailure,
   normalizeLockout,
   remainingAttempts,
@@ -55,5 +58,28 @@ describe("khóa đăng nhập", () => {
   it("thời gian chờ làm tròn lên theo phút", () => {
     const lockedUntil = new Date(NOW.getTime() + 61_000);
     expect(retryAfterMinutes(state(5, lockedUntil), NOW)).toBe(2);
+  });
+
+  it("làm chậm dần theo email: tăng sau lần sai thứ 3, trần 15 phút", () => {
+    expect(emailDelayMs(0)).toBe(0);
+    expect(emailDelayMs(2)).toBe(0);
+    expect(emailDelayMs(3)).toBe(30_000);
+    expect(emailDelayMs(4)).toBe(60_000);
+    expect(emailDelayMs(5)).toBe(120_000);
+    expect(emailDelayMs(6)).toBe(240_000);
+    expect(emailDelayMs(7)).toBe(480_000);
+    expect(emailDelayMs(8)).toBe(900_000);
+    expect(emailDelayMs(50)).toBe(900_000);
+  });
+
+  it("tính giây còn phải chờ của hàng tổng hợp email", () => {
+    const delayUntil = new Date(NOW.getTime() + 90_500);
+    expect(delayRemainingSeconds(state(4, delayUntil), NOW)).toBe(91);
+    expect(delayRemainingSeconds(state(4, null), NOW)).toBe(0);
+    expect(delayRemainingSeconds(state(4, new Date(NOW.getTime() - 1000)), NOW)).toBe(0);
+  });
+
+  it("ngưỡng chặn theo IP là 20 lần sai", () => {
+    expect(MAX_FAILED_PER_IP).toBe(20);
   });
 });

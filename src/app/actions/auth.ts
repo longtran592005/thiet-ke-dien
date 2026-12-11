@@ -7,6 +7,7 @@ import {
   clearLoginFailures,
   getClientIp,
   getLockoutInfo,
+  isAccountDisabled,
   recordLoginFailure,
 } from "@/lib/auth/login-attempts";
 import {
@@ -122,11 +123,29 @@ export async function loginAction(
   const requestHeaders = await headers();
   const ip = getClientIp(requestHeaders);
 
-  const lockout = await getLockoutInfo(email);
+  const lockout = await getLockoutInfo(email, ip);
   if (lockout.locked) {
     return {
       status: "error",
-      message: `Tài khoản tạm khóa do đăng nhập sai nhiều lần. Vui lòng thử lại sau ${lockout.retryAfterMinutes} phút.`,
+      message: lockout.ipBlocked
+        ? `Địa chỉ mạng của bạn đang bị tạm chặn do đăng nhập sai nhiều lần. Vui lòng thử lại sau ${lockout.retryAfterMinutes} phút hoặc dùng mạng khác.`
+        : `Tài khoản tạm khóa do đăng nhập sai nhiều lần. Vui lòng thử lại sau ${lockout.retryAfterMinutes} phút.`,
+      values: { email },
+    };
+  }
+
+  if (lockout.delaySeconds > 0) {
+    return {
+      status: "error",
+      message: `Đăng nhập sai nhiều lần. Vui lòng chờ ${lockout.delaySeconds} giây rồi thử lại (hệ thống đang làm chậm các lần thử tiếp theo theo email).`,
+      values: { email },
+    };
+  }
+
+  if (await isAccountDisabled(email)) {
+    return {
+      status: "error",
+      message: "Tài khoản này đã bị quản trị viên vô hiệu hoá. Liên hệ quản trị viên để được kích hoạt lại.",
       values: { email },
     };
   }
@@ -150,12 +169,16 @@ export async function loginAction(
 
     return {
       status: "error",
-      message: `Email hoặc mật khẩu không đúng. Còn ${state.remainingAttempts} lần thử trước khi tạm khóa.`,
+      message:
+        `Email hoặc mật khẩu không đúng. Còn ${state.remainingAttempts} lần thử trước khi tạm khóa.` +
+        (state.delaySeconds > 0
+          ? ` Lần thử tiếp theo phải chờ ${state.delaySeconds} giây.`
+          : ""),
       values: { email },
     };
   }
 
-  await clearLoginFailures(email);
+  await clearLoginFailures(email, ip);
   redirect(safeRedirectPath(next));
 }
 

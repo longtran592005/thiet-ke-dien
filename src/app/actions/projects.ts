@@ -5,9 +5,9 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { getDb } from "@/lib/db";
-import { projects } from "@/lib/db/schema";
+import { floors, projects, user } from "@/lib/db/schema";
 import type { FormState } from "@/lib/forms";
-import { canDeleteProject, parseRole } from "@/lib/rbac";
+import { canDeleteProject, canModifyProject, parseRole } from "@/lib/rbac";
 import { requireCapability, requireSession } from "@/lib/session";
 import {
   createProjectSchema,
@@ -59,7 +59,7 @@ export async function renameProjectAction(
   _prevState: FormState,
   formData: FormData,
 ): Promise<FormState> {
-  await requireCapability("project:edit");
+  const session = await requireCapability("project:edit");
 
   const idParsed = projectIdSchema.safeParse(formString(formData, "projectId"));
   const rawName = formString(formData, "name");
@@ -78,6 +78,21 @@ export async function renameProjectAction(
   }
 
   const db = getDb();
+  const [project] = await db
+    .select({ id: projects.id, ownerId: projects.ownerId })
+    .from(projects)
+    .where(eq(projects.id, idParsed.data))
+    .limit(1);
+
+  if (!project) {
+    return { status: "error", message: "Không tìm thấy dự án." };
+  }
+
+  // Chỉ chủ dự án hoặc admin được sửa (kiểm tra ở server, không tin UI).
+  if (!canModifyProject(parseRole(session.user.role), session.user.id, project.ownerId)) {
+    redirect("/khong-co-quyen");
+  }
+
   const updated = await db
     .update(projects)
     .set({ name: nameParsed.data, updatedAt: new Date() })
@@ -121,3 +136,94 @@ export async function deleteProjectAction(formData: FormData): Promise<void> {
   revalidatePath("/du-an");
   redirect("/du-an");
 }
+
+const userIdSchema = z.string().trim().min(1).max(128);
+
+/** Admin chuyển quyền chủ dự án cho người dùng khác (đang hoạt động). */
+export async function transferProjectOwnerAction(formData: FormData): Promise<void> {
+  await requireCapability("user:manage");
+
+  const idParsed = projectIdSchema.safeParse(formString(formData, "projectId"));
+  const ownerParsed = userIdSchema.safeParse(formString(formData, "newOwnerId"));
+  if (!idParsed.success || !ownerParsed.success) {
+    redirect("/du-an");
+  }
+
+  const db = getDb();
+  const [target] = await db
+    .select({ id: user.id, disabledAt: user.disabledAt })
+    .from(user)
+    .where(eq(user.id, ownerParsed.data))
+    .limit(1);
+
+  if (!target || target.disabledAt) {
+    redirect(`/du-an/${idParsed.data}`);
+  }
+
+  await db
+    .update(projects)
+    .set({ ownerId: target.id, updatedAt: new Date() })
+    .where(eq(projects.id, idParsed.data));
+
+  revalidatePath("/du-an");
+  revalidatePath(`/du-an/${idParsed.data}`);
+  redirect(`/du-an/${idParsed.data}`);
+}
+
+/**
+ * Nhân bản dự án (kèm toàn bộ tầng và bản vẽ) thành dự án mới của người thực hiện.
+ * Kỹ sư nhân bản được dự án của đồng nghiệp; viewer không.
+ */
+export async function duplicateProjectAction(formData: FormData): Promise<void> {
+  const session = await requireCapability("project:create");
+
+  const idParsed = projectIdSchema.safeParse(formString(formData, "projectId"));
+  if (!idParsed.success) {
+    redirect("/du-an");
+  }
+
+  const db = getDb();
+  const [source] = await db
+    .select({
+      id: projects.id,
+      name: projects.name,
+      description: projects.description,
+      category: projects.category,
+    })
+    .from(projects)
+    .where(eq(projects.id, idParsed.data))
+    .limit(1);
+
+  if (!source) {
+    redirect("/du-an");
+  }
+
+  const copyName = `${source.name} (bản sao)`.slice(0, 120);
+  const [created] = await db
+    .insert(projects)
+    .values({
+      name: copyName,
+      description: source.description,
+      category: source.category,
+      ownerId: session.user.id,
+    })
+    .returning({ id: projects.id });
+
+  const sourceFloors = await db
+    .select({ name: floors.name, level: floors.level, data: floors.data })
+    .from(floors)
+    .where(eq(floors.projectId, source.id));
+
+  for (const floor of sourceFloors) {
+    await db.insert(floors).values({
+      projectId: created.id,
+      name: floor.name,
+      level: floor.level,
+      data: structuredClone(floor.data),
+    });
+  }
+
+  revalidatePath("/du-an");
+  redirect(`/du-an/${created.id}`);
+}
+

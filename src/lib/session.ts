@@ -1,7 +1,10 @@
 import { cache } from "react";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { eq } from "drizzle-orm";
 import { auth } from "@/lib/auth";
+import { getDb } from "@/lib/db";
+import { user as userTable } from "@/lib/db/schema";
 import {
   can,
   parseRole,
@@ -16,7 +19,23 @@ export type SessionData = NonNullable<Awaited<ReturnType<typeof auth.api.getSess
  * Postgres). `cache` chỉ gộp các lần gọi trong cùng một request.
  */
 export const getSession = cache(async (): Promise<SessionData | null> => {
-  return auth.api.getSession({ headers: await headers() });
+  const session = await auth.api.getSession({ headers: await headers() });
+  if (!session) return null;
+
+  // Tài khoản bị quản trị viên vô hiệu hoá mất quyền truy cập ngay,
+  // kể cả phiên đăng nhập còn hạn (kiểm tra theo DB trong cùng request).
+  try {
+    const [row] = await getDb()
+      .select({ disabledAt: userTable.disabledAt })
+      .from(userTable)
+      .where(eq(userTable.id, session.user.id))
+      .limit(1);
+    if (row?.disabledAt) return null;
+  } catch {
+    // Lỗi DB tạm thời không tự đăng xuất người dùng hợp lệ.
+  }
+
+  return session;
 });
 
 export async function requireSession(): Promise<SessionData> {
