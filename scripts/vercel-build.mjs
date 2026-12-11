@@ -22,7 +22,56 @@ function run(command, label) {
   });
   if (result.status !== 0) {
     console.error(`[build] Lỗi ở bước "${label}" — dừng build.`);
+    if (label.includes("migration")) {
+      console.error(
+        "[build] Gợi ý: kiểm tra DATABASE_URL_UNPOOLED ở đúng phạm vi môi trường " +
+          "là chuỗi Direct connection thật của Neon (host không chứa 'xxx', " +
+          "không dùng chuỗi Pooled '-pooler' cho migration).",
+      );
+    }
     process.exit(result.status ?? 1);
+  }
+}
+
+/**
+ * Chuẩn hoá chuỗi kết nối trước khi đưa cho drizzle-kit (driver postgres.js):
+ * Neon từ xa bắt buộc TLS nên bổ sung sslmode=require nếu thiếu, và loại bỏ
+ * channel_binding (driver này không hỗ trợ, sẽ làm kết nối fail ngay).
+ * Không bao giờ in giá trị chuỗi kết nối ra log.
+ */
+function prepareDatabaseUrl() {
+  const raw = process.env.DATABASE_URL_UNPOOLED ?? "";
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+    console.error(
+      "[build] DATABASE_URL_UNPOOLED không phải URL hợp lệ. Dán lại chuỗi " +
+        "Direct connection từ Neon (bắt đầu bằng postgresql://). Dừng build.",
+    );
+    process.exit(1);
+  }
+
+  if (url.hostname.includes("xxx")) {
+    console.error(
+      "[build] DATABASE_URL_UNPOOLED vẫn là giá trị mẫu (host chứa 'xxx'). " +
+        "Thay bằng chuỗi Direct connection thật của Neon ở đúng phạm vi " +
+        "môi trường rồi Redeploy. Dừng build.",
+    );
+    process.exit(1);
+  }
+
+  const isLocal = ["localhost", "127.0.0.1", "::1"].includes(url.hostname);
+  if (!isLocal) {
+    if (!url.searchParams.has("sslmode")) {
+      url.searchParams.set("sslmode", "require");
+      console.log("[build] Đã bổ sung sslmode=require cho kết nối Neon từ xa.");
+    }
+    if (url.searchParams.has("channel_binding")) {
+      url.searchParams.delete("channel_binding");
+      console.log("[build] Đã loại bỏ channel_binding không tương thích với driver.");
+    }
+    process.env.DATABASE_URL_UNPOOLED = url.toString();
   }
 }
 
@@ -42,6 +91,7 @@ if (isProduction || previewMayMigrate) {
     process.exit(1);
   }
 
+  prepareDatabaseUrl();
   run("npx drizzle-kit migrate", "Chạy migration database");
   run(
     "npx tsx scripts/seed-admin.ts",
