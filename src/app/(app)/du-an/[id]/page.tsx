@@ -14,7 +14,7 @@ import { cn } from "@/lib/cn";
 import { getDb } from "@/lib/db";
 import { floors, projects, user } from "@/lib/db/schema";
 import { formatDateTime } from "@/lib/format";
-import { EMPTY_FLOOR_DATA, type FloorData } from "@/lib/floorplan/model";
+import { EMPTY_FLOOR_DATA, migrateFloorData, type FloorData } from "@/lib/floorplan/model";
 import { floorDataSchema } from "@/lib/floorplan/schema";
 import { categoryLabel, categoryShort } from "@/lib/projects/categories";
 import { canDeleteProject, can, canEditProjectDrawing, canModifyProject, parseRole } from "@/lib/rbac";
@@ -76,8 +76,9 @@ export default async function ProjectDetailPage({
     floorRows.find((floor) => floor.id === requestedFloorId) ?? floorRows[0] ?? null;
 
   const parsedFloorData = activeFloor ? floorDataSchema.safeParse(activeFloor.data) : null;
-  const activeFloorData: FloorData =
-    parsedFloorData?.success ? parsedFloorData.data : EMPTY_FLOOR_DATA;
+  const activeFloorData: FloorData = parsedFloorData?.success
+    ? migrateFloorData(parsedFloorData.data as unknown as FloorData)
+    : EMPTY_FLOOR_DATA;
 
   const canEdit = can(role, "project:edit");
   const canEditDrawing = canEditProjectDrawing(role, session.user.id, project.ownerId);

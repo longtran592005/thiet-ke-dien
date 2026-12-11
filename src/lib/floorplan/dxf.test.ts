@@ -42,6 +42,11 @@ const SAMPLE: FloorData = {
       h: 120,
       rotation: 0,
       label: "Ổ cắm chiếu sáng",
+      powerW: 1000,
+      voltageV: 220,
+      powerFactor: 0.85,
+      mountingHeightMm: 300,
+      circuitId: null,
     },
     {
       id: "wire1",
@@ -53,6 +58,10 @@ const SAMPLE: FloorData = {
       circuit: "Lộ 1 — phòng khách",
       phase: "A",
       loadW: 0,
+      circuitId: null,
+      fromDeviceId: null,
+      toDeviceId: null,
+      routeHeightMm: 2600,
     },
   ],
 };

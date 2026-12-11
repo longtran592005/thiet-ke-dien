@@ -52,25 +52,30 @@ test("vẽ tường, đặt thiết bị và tự lưu bản vẽ", async ({ pag
   await worldClick(page, 1000, 1000);
   await worldClick(page, 2000, 1000);
 
+  // Tạo lộ và gán cả hai ổ cắm vào lộ (tải tự tính từ thiết bị).
+  await page.getByRole("button", { name: /Thêm lộ mới/ }).click();
+  await page.getByRole("button", { name: /Chọn\/di chuyển/ }).click();
+  await worldClick(page, 2000, 1000);
+  await page.getByLabel("Thuộc lộ").selectOption({ label: "Lộ 1" });
+  await worldClick(page, 1000, 1000);
+  await page.getByLabel("Thuộc lộ").selectOption({ label: "Lộ 1" });
+
   await page.getByRole("button", { name: /Vẽ dây theo lộ/ }).click();
   await worldClick(page, 1000, 1000);
   await worldClick(page, 2000, 1000);
-
-  const loadInput = page.getByLabel(/Công suất dự kiến của lộ/);
-  await loadInput.fill("1000");
-  await loadInput.press("Tab");
 
   await expect(page.getByText(/Đã lưu v/)).toBeVisible({ timeout: 20_000 });
 
   const panel = page.getByTestId("electrical-panel");
   await expect(panel.getByText(/Lộ 1/).first()).toBeVisible();
-  await expect(panel.getByText(/6 A/).first()).toBeVisible();
+  await expect(panel.getByText(/16 A/).first()).toBeVisible();
+  await expect(panel.getByText(/2\.000/).first()).toBeVisible();
 
   await page.reload();
   await expect(
     page.locator('[data-testid="floorplan-canvas"] text').filter({ hasText: "3000" }).first(),
   ).toBeVisible();
-  await expect(page.getByText(/4 đối tượng/)).toBeVisible();
+  await expect(page.getByText(/5 đối tượng/)).toBeVisible();
   await expect(page.getByTestId("electrical-panel").getByText(/Lộ 1/).first()).toBeVisible();
 
   const downloadPromise = page.waitForEvent("download");

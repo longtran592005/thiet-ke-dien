@@ -22,6 +22,7 @@ import {
   Undo2,
   Redo2,
 } from "lucide-react";
+import { ELECTRICAL_CONFIG } from "@/config/electrical";
 import { saveFloorAction } from "@/app/actions/floors";
 import { buttonClass } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
@@ -36,8 +37,12 @@ import {
   pointToSegment,
   polylineLength,
   snapPoint,
-  translateElement,
+  translateElementsWithAttachments,
+  circuitColor,
+  CIRCUIT_COLORS,
+  migrateFloorData,
   withImageWidth,
+  type CircuitElement,
   type DeviceType,
   type FloorData,
   type ImageElement,
@@ -158,6 +163,7 @@ export function FloorplanEditor({
   const [pendingWire, setPendingWire] = useState<Point[]>([]);
   const pendingWallRef = useRef<Point[]>([]);
   const pendingWireRef = useRef<Point[]>([]);
+  const pendingWireFromRef = useRef<string | null>(null);
   const setPendingWallBoth = useCallback((points: Point[]) => {
     pendingWallRef.current = points;
     setPendingWall(points);
@@ -199,7 +205,7 @@ export function FloorplanEditor({
 
   /* Khởi tạo dữ liệu tầng đồng bộ ngay lần render đầu (tránh effect chạy muộn xoá nét vẽ đầu tiên) */
   const [initialized] = useState(() => {
-    editorStore().loadElements(initialData.elements);
+    editorStore().loadElements(migrateFloorData(initialData).elements);
     return true;
   });
   void initialized;
@@ -347,16 +353,35 @@ export function FloorplanEditor({
   }, [canEdit, setPendingWallBoth]);
 
   const finishWire = useCallback(
-    (extraPoint?: Point) => {
+    (extraPoint?: Point, toDeviceId?: string) => {
       const points = extraPoint ? [...pendingWireRef.current, extraPoint] : pendingWireRef.current;
       if (points.length >= 2 && canEdit) {
-        const wireCount = editorStore().elements.filter((el) => el.kind === "wire").length;
+        const all = editorStore().elements;
+        const fromDevice = all.find((el) => el.id === pendingWireFromRef.current);
+        const toDevice = all.find((el) => el.id === toDeviceId);
+        const circuitId =
+          (fromDevice?.kind === "device" ? fromDevice.circuitId : null) ??
+          (toDevice?.kind === "device" ? toDevice.circuitId : null);
+        const circuit =
+          all.find((el) => el.kind === "circuit" && el.id === circuitId) as CircuitElement | undefined;
         const id = createElementId();
         editorStore().addElements([
-          { id, kind: "wire", points, circuit: `Lộ ${wireCount + 1}`, phase: "", loadW: 0 },
+          {
+            id,
+            kind: "wire",
+            points,
+            circuit: circuit?.name ?? "",
+            phase: circuit?.phase ?? "",
+            loadW: 0,
+            circuitId,
+            fromDeviceId: pendingWireFromRef.current,
+            toDeviceId: toDeviceId ?? null,
+            routeHeightMm: ELECTRICAL_CONFIG.defaultRouteHeightMm,
+          },
         ]);
         editorStore().setSelectedIds([id]);
       }
+      pendingWireFromRef.current = null;
       setPendingWireBoth([]);
     },
     [canEdit, setPendingWireBoth],
@@ -378,6 +403,17 @@ export function FloorplanEditor({
           h: item.h,
           rotation: 0,
           label: item.label,
+          powerW: item.powerW,
+          voltageV: item.voltageV,
+          powerFactor: item.powerFactor,
+          mountingHeightMm: item.mountingHeightMm,
+          circuitId: null,
+          ...(type === "panel"
+            ? {
+                demandFactor: ELECTRICAL_CONFIG.demandFactorDefault,
+                parentPanelId: null,
+              }
+            : {}),
         },
       ]);
       editorStore().setSelectedIds([id]);
@@ -515,8 +551,12 @@ export function FloorplanEditor({
       const device = deviceAt(raw);
       const point = device && device.kind === "device" ? { x: device.x, y: device.y } : world;
       if (pendingWireRef.current.length >= 1 && device && device.kind === "device") {
-        finishWire(point);
+        finishWire(point, device.id);
       } else {
+        if (pendingWireRef.current.length === 0) {
+          pendingWireFromRef.current =
+            device && device.kind === "device" ? device.id : null;
+        }
         setPendingWireBoth([...pendingWireRef.current, point]);
       }
       return;
@@ -575,9 +615,7 @@ export function FloorplanEditor({
       const dx = snapped.x - drag.startSnapped.x;
       const dy = snapped.y - drag.startSnapped.y;
       if (dx !== 0 || dy !== 0) drag.moved = true;
-      const next = drag.snapshot.map((el) =>
-        drag.ids.includes(el.id) ? translateElement(el, dx, dy) : el,
-      );
+      const next = translateElementsWithAttachments(drag.snapshot, drag.ids, dx, dy);
       editorStore().replaceElements(next);
       return;
     }
@@ -703,6 +741,9 @@ export function FloorplanEditor({
   const selected = elements.filter((el) => selectedIds.includes(el.id));
   const single = selected.length === 1 ? selected[0] : null;
   const wires = elements.filter((el) => el.kind === "wire");
+  const circuits = elements.filter(
+    (el): el is CircuitElement => el.kind === "circuit",
+  );
   const totalWireMm = wires.reduce((sum, wire) => sum + polylineLength(wire.points), 0);
 
   const gridLines: { x1: number; y1: number; x2: number; y2: number; major: boolean }[] = [];
@@ -1042,6 +1083,7 @@ export function FloorplanEditor({
                       <ElementShape
                         key={el.id}
                         element={el}
+                        circuits={circuits}
                         selected={selectedIds.includes(el.id)}
                         fontSize={fontSize}
                       />
@@ -1052,6 +1094,7 @@ export function FloorplanEditor({
                       <ElementShape
                         key={el.id}
                         element={el}
+                        circuits={circuits}
                         selected={selectedIds.includes(el.id)}
                         fontSize={fontSize}
                       />
@@ -1164,44 +1207,82 @@ export function FloorplanEditor({
             <ElementProperties element={single} canEdit={canEdit} />
           ) : null}
 
-          <p className="eyebrow mb-2 mt-6">Các lộ dây ({wires.length})</p>
-          {wires.length === 0 ? (
-            <p className="text-[12.5px] text-ink-400">
-              Chưa có dây nào. Chọn công cụ “Vẽ dây theo lộ”, bấm vào thiết bị bắt
-              đầu rồi bấm đến thiết bị kết thúc.
+          <p className="eyebrow mb-2 mt-6">Lộ điện ({circuits.length})</p>
+          {canEdit ? (
+            <button
+              type="button"
+              onClick={() => {
+                const store = editorStore();
+                const panels = store.elements.filter(
+                  (el) => el.kind === "device" && el.deviceType === "panel",
+                );
+                const id = createElementId();
+                store.addElements([
+                  {
+                    id,
+                    kind: "circuit",
+                    name: `Lộ ${circuits.length + 1}`,
+                    panelId:
+                      panels[0]?.kind === "device" ? panels[0].id : null,
+                    phase: "",
+                    breakerRatingA: null,
+                    hasRcd: false,
+                  },
+                ]);
+                store.setSelectedIds([id]);
+              }}
+              className="mb-2 w-full rounded-lg bg-ink-900 px-3 py-2 text-[12px] font-semibold text-white transition-colors hover:bg-ink-800"
+            >
+              + Thêm lộ mới
+            </button>
+          ) : null}
+          {circuits.length === 0 ? (
+            <p className="text-[12.5px] leading-relaxed text-ink-400">
+              Chưa có lộ nào. Tạo lộ, chọn tủ điện cho lộ, rồi gán thiết bị vào lộ
+              ở thuộc tính thiết bị. Vẽ dây giữa các thiết bị để nối chúng lại.
             </p>
           ) : (
             <ul className="space-y-1.5">
-              {wires.map((wire) => (
-                <li key={wire.id}>
-                  <button
-                    type="button"
-                    onClick={() => editorStore().setSelectedIds([wire.id])}
-                    className={cn(
-                      "flex w-full items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-[12px]",
-                      selectedIds.includes(wire.id)
-                        ? "border-ink-900 bg-ink-900 text-white"
-                        : "border-ink-900/10 bg-white text-ink-700 hover:border-ink-900/25",
-                    )}
-                  >
-                    <span
-                      className="h-2.5 w-2.5 shrink-0 rounded-full"
-                      style={{ background: PHASE_COLORS[wire.phase] ?? PHASE_COLORS[""] }}
-                    />
-                    <span className="min-w-0 flex-1 truncate font-semibold">
-                      {wire.circuit || "Chưa đặt tên lộ"}
-                    </span>
-                    <span className="font-mono text-[11px] opacity-70">
-                      {wire.phase || "—"} · {(polylineLength(wire.points) / 1000).toFixed(1)}m
-                    </span>
-                  </button>
-                </li>
-              ))}
+              {circuits.map((circuit, index) => {
+                const circuitDevices = elements.filter(
+                  (el) => el.kind === "device" && el.circuitId === circuit.id,
+                );
+                const circuitWires = wires.filter((wire) => wire.circuitId === circuit.id);
+                const loadW = circuitDevices.reduce(
+                  (sum, d) => sum + (d.kind === "device" ? d.powerW : 0),
+                  0,
+                );
+                return (
+                  <li key={circuit.id}>
+                    <button
+                      type="button"
+                      onClick={() => editorStore().setSelectedIds([circuit.id])}
+                      className={cn(
+                        "flex w-full items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-[12px]",
+                        selectedIds.includes(circuit.id)
+                          ? "border-ink-900 bg-ink-900 text-white"
+                          : "border-ink-900/10 bg-white text-ink-700 hover:border-ink-900/25",
+                      )}
+                    >
+                      <span
+                        className="h-2.5 w-2.5 shrink-0 rounded-full"
+                        style={{ background: CIRCUIT_COLORS[index % CIRCUIT_COLORS.length] }}
+                      />
+                      <span className="min-w-0 flex-1 truncate font-semibold">
+                        {circuit.name || "Lộ chưa đặt tên"}
+                      </span>
+                      <span className="font-mono text-[11px] opacity-70">
+                        {circuitDevices.length}TB · {circuitWires.length} dây · {loadW}W
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           )}
           <p className="mt-4 text-[11px] leading-relaxed text-ink-400">
-            Màu dây theo pha chỉ để phân biệt trên bản vẽ (đặt ở thuộc tính dây).
-            Kiểm tra tiêu chuẩn màu dây hiện hành là việc của kỹ sư xác nhận.
+            Màu dây và chấm trên thiết bị theo màu của lộ. Kiểm tra tiêu chuẩn màu
+            dây hiện hành là việc của kỹ sư xác nhận.
           </p>
         </aside>
       </div>
@@ -1211,10 +1292,12 @@ export function FloorplanEditor({
 
 function ElementShape({
   element,
+  circuits = [],
   selected,
   fontSize,
 }: {
   element: FloorElement;
+  circuits?: CircuitElement[];
   selected: boolean;
   fontSize: number;
 }) {
@@ -1307,6 +1390,11 @@ function ElementShape({
   if (element.kind === "wire") {
     const points = element.points.map((p) => `${p.x},${p.y}`).join(" ");
     const mid = element.points[Math.floor(element.points.length / 2)];
+    const wireColor = element.circuitId
+      ? circuitColor(element.circuitId, circuits)
+      : (PHASE_COLORS[element.phase] ?? PHASE_COLORS[""]);
+    const circuitName =
+      circuits.find((circuit) => circuit.id === element.circuitId)?.name ?? element.circuit;
     return (
       <g>
         {selected ? (
@@ -1315,15 +1403,15 @@ function ElementShape({
         <polyline
           points={points}
           fill="none"
-          stroke={PHASE_COLORS[element.phase] ?? PHASE_COLORS[""]}
+          stroke={wireColor}
           strokeWidth={selected ? 80 : 45}
           strokeLinecap="round"
           strokeLinejoin="round"
         />
         {element.points.map((p, i) => (
-          <circle key={i} cx={p.x} cy={p.y} r={65} fill={PHASE_COLORS[element.phase] ?? PHASE_COLORS[""]} />
+          <circle key={i} cx={p.x} cy={p.y} r={65} fill={wireColor} />
         ))}
-        {element.circuit ? (
+        {circuitName ? (
           <text
             x={mid.x}
             y={mid.y - 160}
@@ -1332,7 +1420,7 @@ function ElementShape({
             fontWeight={600}
             fill="#11203a"
           >
-            {element.circuit}
+            {circuitName}
           </text>
         ) : null}
       </g>
@@ -1367,6 +1455,10 @@ function ElementShape({
     );
   }
 
+  if (element.kind === "circuit") {
+    return null;
+  }
+
   const item = deviceCatalogItem(element.deviceType);
   return (
     <g transform={`translate(${element.x} ${element.y}) rotate(${element.rotation})`}>
@@ -1390,6 +1482,16 @@ function ElementShape({
       >
         {item.glyph}
       </text>
+      {element.circuitId ? (
+        <circle
+          cx={element.w / 2}
+          cy={-element.h / 2}
+          r={Math.max(26, fontSize * 0.38)}
+          fill={circuitColor(element.circuitId, circuits)}
+          stroke="#ffffff"
+          strokeWidth={Math.max(10, fontSize * 0.12)}
+        />
+      ) : null}
       {element.label ? (
         <text
           x={0}
@@ -1413,6 +1515,14 @@ function ElementProperties({
   canEdit: boolean;
 }) {
   const apply = useEditorStore((s) => s.applyToElements);
+  const allElements = useEditorStore((s) => s.elements);
+  const circuitList = allElements.filter(
+    (el): el is CircuitElement => el.kind === "circuit",
+  );
+  const panelList = allElements.filter(
+    (el) => el.kind === "device" && el.deviceType === "panel",
+  );
+  const deviceList = allElements.filter((el) => el.kind === "device");
   const disabled = !canEdit;
 
   function commitLabel(value: string) {
@@ -1432,6 +1542,25 @@ function ElementProperties({
 
   if (element.kind === "device") {
     const item = deviceCatalogItem(element.deviceType);
+    const numField = (
+      label: string,
+      value: number,
+      step: string,
+      update: (el: FloorElement, num: number) => FloorElement,
+    ) => (
+      <label key={label} className="block">
+        <span className="label">{label}</span>
+        <input
+          key={element.id + label + value}
+          type="number"
+          step={step}
+          defaultValue={value}
+          disabled={disabled}
+          onBlur={(e) => commitNumber(e.target.value, (el) => update(el, Number(e.target.value.replace(",", "."))))}
+          className="input"
+        />
+      </label>
+    );
     return (
       <div className="mt-2 space-y-3">
         <p className="text-[13px] font-semibold text-ink-900">
@@ -1447,6 +1576,69 @@ function ElementProperties({
             className="input"
           />
         </label>
+        {numField("Công suất (W)", element.powerW ?? 0, "any", (el, num) =>
+          el.kind === "device" ? { ...el, powerW: num } : el,
+        )}
+        {numField("Điện áp (V)", element.voltageV ?? 220, "any", (el, num) =>
+          el.kind === "device" ? { ...el, voltageV: num } : el,
+        )}
+        {numField("Hệ số công suất cosφ", element.powerFactor ?? 0.85, "0.01", (el, num) =>
+          el.kind === "device" ? { ...el, powerFactor: num } : el,
+        )}
+        {numField("Độ cao lắp đặt (mm so với sàn)", element.mountingHeightMm ?? 300, "any", (el, num) =>
+          el.kind === "device" ? { ...el, mountingHeightMm: num } : el,
+        )}
+        <label className="block">
+          <span className="label">Thuộc lộ</span>
+          <select
+            key={element.id + (element.circuitId ?? "")}
+            defaultValue={element.circuitId ?? ""}
+            disabled={disabled}
+            onChange={(e) =>
+              apply([element.id], (el) =>
+                el.kind === "device" ? { ...el, circuitId: e.target.value || null } : el,
+              )
+            }
+            className="input cursor-pointer"
+          >
+            <option value="">Chưa thuộc lộ nào</option>
+            {circuitList.map((circuit) => (
+              <option key={circuit.id} value={circuit.id}>
+                {circuit.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        {element.deviceType === "panel" ? (
+          <>
+            {numField("Hệ số đồng thời của tủ", element.demandFactor ?? ELECTRICAL_CONFIG.demandFactorDefault, "0.01", (el, num) =>
+              el.kind === "device" ? { ...el, demandFactor: num } : el,
+            )}
+            <label className="block">
+              <span className="label">Tủ cha cấp nguồn</span>
+              <select
+                key={element.id + (element.parentPanelId ?? "")}
+                defaultValue={element.parentPanelId ?? ""}
+                disabled={disabled}
+                onChange={(e) =>
+                  apply([element.id], (el) =>
+                    el.kind === "device" ? { ...el, parentPanelId: e.target.value || null } : el,
+                  )
+                }
+                className="input cursor-pointer"
+              >
+                <option value="">Tủ tổng (không có tủ cha)</option>
+                {panelList
+                  .filter((panel) => panel.id !== element.id)
+                  .map((panel) => (
+                    <option key={panel.id} value={panel.id}>
+                      {panel.kind === "device" ? panel.label : panel.id}
+                    </option>
+                  ))}
+              </select>
+            </label>
+          </>
+        ) : null}
         <p className="text-[12px] text-ink-400">
           Góc xoay: {Math.round(element.rotation)}° — dùng nút “Xoay 45°” hoặc phím R.
         </p>
@@ -1484,26 +1676,45 @@ function ElementProperties({
     );
   }
 
-  if (element.kind === "wire") {
+  if (element.kind === "circuit") {
     return (
       <div className="mt-2 space-y-3">
-        <p className="text-[13px] font-semibold text-ink-900">
-          Dây — {(polylineLength(element.points) / 1000).toFixed(2)} m
-        </p>
+        <p className="text-[13px] font-semibold text-ink-900">Lộ điện</p>
         <label className="block">
-          <span className="label">Tên lộ / mạch</span>
+          <span className="label">Tên lộ</span>
           <input
-            key={element.id + element.circuit}
-            defaultValue={element.circuit}
+            key={element.id + element.name}
+            defaultValue={element.name}
             disabled={disabled}
             onBlur={(e) =>
               apply([element.id], (el) =>
-                el.kind === "wire" ? { ...el, circuit: e.target.value } : el,
+                el.kind === "circuit" ? { ...el, name: e.target.value } : el,
               )
             }
             className="input"
-            placeholder="VD: Lộ 1 — chiếu sáng"
+            placeholder="VD: Lộ 1 — chiếu sáng phòng khách"
           />
+        </label>
+        <label className="block">
+          <span className="label">Thuộc tủ điện</span>
+          <select
+            key={element.id + (element.panelId ?? "")}
+            defaultValue={element.panelId ?? ""}
+            disabled={disabled}
+            onChange={(e) =>
+              apply([element.id], (el) =>
+                el.kind === "circuit" ? { ...el, panelId: e.target.value || null } : el,
+              )
+            }
+            className="input cursor-pointer"
+          >
+            <option value="">Chưa thuộc tủ nào</option>
+            {panelList.map((panel) => (
+              <option key={panel.id} value={panel.id}>
+                {panel.kind === "device" ? panel.label : panel.id}
+              </option>
+            ))}
+          </select>
         </label>
         <label className="block">
           <span className="label">Pha</span>
@@ -1513,7 +1724,7 @@ function ElementProperties({
             disabled={disabled}
             onChange={(e) =>
               apply([element.id], (el) =>
-                el.kind === "wire" ? { ...el, phase: e.target.value as Phase | "" } : el,
+                el.kind === "circuit" ? { ...el, phase: e.target.value as Phase | "" } : el,
               )
             }
             className="input cursor-pointer"
@@ -1526,22 +1737,165 @@ function ElementProperties({
           </select>
         </label>
         <label className="block">
-          <span className="label">Công suất dự kiến của lộ (W)</span>
+          <span className="label">Aptomat đặt tay (A) — để trống = tự chọn theo dòng tính</span>
           <input
-            key={element.id + element.loadW}
+            key={element.id + (element.breakerRatingA ?? "")}
             type="number"
             min={0}
-            defaultValue={element.loadW || ""}
+            defaultValue={element.breakerRatingA ?? ""}
             disabled={disabled}
-            placeholder="Nhập để tham chiếu khi tính tải (Phần 3)"
+            placeholder="Tự động"
             onBlur={(e) =>
-              commitNumber(e.target.value, (el) =>
-                el.kind === "wire" ? { ...el, loadW: Number(e.target.value.replace(",", ".")) || 0 } : el,
+              apply([element.id], (el) =>
+                el.kind === "circuit"
+                  ? { ...el, breakerRatingA: e.target.value ? Number(e.target.value) : null }
+                  : el,
               )
             }
             className="input"
           />
         </label>
+        <label className="flex items-center gap-2 text-[13px] font-medium text-ink-700">
+          <input
+            type="checkbox"
+            defaultChecked={element.hasRcd}
+            disabled={disabled}
+            onChange={(e) =>
+              apply([element.id], (el) =>
+                el.kind === "circuit" ? { ...el, hasRcd: e.target.checked } : el,
+              )
+            }
+            className="h-4 w-4 accent-[#cf8412]"
+          />
+          Có RCD bảo vệ dòng rò cho lộ này
+        </label>
+        {element.legacyLoadW && element.legacyLoadW > 0 ? (
+          <p className="text-[12px] text-ink-400">
+            Tải nhập tay từ bản cũ: {element.legacyLoadW}W (chỉ dùng khi lộ chưa có thiết bị).
+          </p>
+        ) : null}
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => {
+            const store = editorStore();
+            const memberIds = store.elements
+              .filter(
+                (el) =>
+                  (el.kind === "device" && el.circuitId === element.id) ||
+                  (el.kind === "wire" && el.circuitId === element.id),
+              )
+              .map((el) => el.id);
+            store.applyToElements(memberIds, (el) => {
+              if (el.kind === "device" || el.kind === "wire") return { ...el, circuitId: null };
+              return el;
+            });
+            store.deleteElements([element.id]);
+          }}
+          className="rounded-xl border border-danger-500/25 bg-white px-3 py-2 text-[12px] font-semibold text-danger-500 disabled:opacity-40"
+        >
+          Xoá lộ (thiết bị và dây trở về chưa thuộc lộ)
+        </button>
+      </div>
+    );
+  }
+
+  if (element.kind === "wire") {
+    const deviceOptions = deviceList.map((device) => ({
+      id: device.id,
+      label: device.kind === "device" ? device.label || deviceCatalogItem(device.deviceType).label : device.id,
+      x: device.kind === "device" ? device.x : 0,
+      y: device.kind === "device" ? device.y : 0,
+    }));
+    const setEndpoint = (which: "from" | "to", deviceId: string | null) => {
+      const device = deviceOptions.find((d) => d.id === deviceId);
+      editorStore().applyToElements([element.id], (el) => {
+        if (el.kind !== "wire") return el;
+        const points = el.points.map((p, index) => {
+          const isTarget =
+            (which === "from" && index === 0) ||
+            (which === "to" && index === el.points.length - 1);
+          return isTarget && device ? { x: device.x, y: device.y } : p;
+        });
+        return which === "from"
+          ? { ...el, points, fromDeviceId: deviceId }
+          : { ...el, points, toDeviceId: deviceId };
+      });
+    };
+    return (
+      <div className="mt-2 space-y-3">
+        <p className="text-[13px] font-semibold text-ink-900">
+          Dây — {(polylineLength(element.points) / 1000).toFixed(2)} m trên mặt bằng
+        </p>
+        <label className="block">
+          <span className="label">Thiết bị đầu dây</span>
+          <select
+            key={element.id + (element.fromDeviceId ?? "")}
+            defaultValue={element.fromDeviceId ?? ""}
+            disabled={disabled}
+            onChange={(e) => setEndpoint("from", e.target.value || null)}
+            className="input cursor-pointer"
+          >
+            <option value="">Đầu tự do</option>
+            {deviceOptions.map((device) => (
+              <option key={device.id} value={device.id}>{device.label}</option>
+            ))}
+          </select>
+        </label>
+        <label className="block">
+          <span className="label">Thiết bị cuối dây</span>
+          <select
+            key={element.id + (element.toDeviceId ?? "")}
+            defaultValue={element.toDeviceId ?? ""}
+            disabled={disabled}
+            onChange={(e) => setEndpoint("to", e.target.value || null)}
+            className="input cursor-pointer"
+          >
+            <option value="">Đầu tự do</option>
+            {deviceOptions.map((device) => (
+              <option key={device.id} value={device.id}>{device.label}</option>
+            ))}
+          </select>
+        </label>
+        <label className="block">
+          <span className="label">Thuộc lộ</span>
+          <select
+            key={element.id + (element.circuitId ?? "")}
+            defaultValue={element.circuitId ?? ""}
+            disabled={disabled}
+            onChange={(e) =>
+              apply([element.id], (el) =>
+                el.kind === "wire" ? { ...el, circuitId: e.target.value || null } : el,
+              )
+            }
+            className="input cursor-pointer"
+          >
+            <option value="">Chưa thuộc lộ nào</option>
+            {circuitList.map((circuit) => (
+              <option key={circuit.id} value={circuit.id}>{circuit.name}</option>
+            ))}
+          </select>
+        </label>
+        <label className="block">
+          <span className="label">Cao độ đi dây trên tường (mm)</span>
+          <input
+            key={element.id + element.routeHeightMm}
+            type="number"
+            min={0}
+            defaultValue={element.routeHeightMm || ELECTRICAL_CONFIG.defaultRouteHeightMm}
+            disabled={disabled}
+            onBlur={(e) =>
+              commitNumber(e.target.value, (el) =>
+                el.kind === "wire" ? { ...el, routeHeightMm: Number(e.target.value) } : el,
+              )
+            }
+            className="input"
+          />
+        </label>
+        <p className="text-[12px] leading-relaxed text-ink-400">
+          Tải của lộ tự tính từ các thiết bị thuộc lộ — không nhập watt trên dây.
+          Chiều dài tính cả đoạn lên/xuống từ độ cao lắp thiết bị tới cao độ đi dây.
+        </p>
       </div>
     );
   }

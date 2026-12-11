@@ -1,5 +1,5 @@
 import { ELECTRICAL_CONFIG as CFG } from "@/config/electrical";
-import type { CircuitCalculation } from "./electrical";
+import type { CircuitCalculation, PanelCalculation } from "./electrical";
 import {
   deviceCatalogItem,
   polylineLength,
@@ -17,7 +17,11 @@ export type BomRow = {
   note: string;
 };
 
-export function buildBom(data: FloorData, calculations: CircuitCalculation[]): BomRow[] {
+export function buildBom(
+  data: FloorData,
+  calculations: CircuitCalculation[],
+  panels: PanelCalculation[] = [],
+): BomRow[] {
   const rows: BomRow[] = [];
   const devices = data.elements.filter((el) => el.kind === "device");
 
@@ -75,6 +79,36 @@ export function buildBom(data: FloorData, calculations: CircuitCalculation[]): B
       amountVnd: quantity * CFG.unitPricesVnd.breakerPerRating,
       note: "Số lượng theo số lộ chọn được aptomat trong bảng sơ bộ.",
     });
+  }
+
+  const rcdCounts = new Map<number, number>();
+  for (const calc of calculations) {
+    if (calc.rcdA !== null) {
+      rcdCounts.set(calc.rcdA, (rcdCounts.get(calc.rcdA) ?? 0) + 1);
+    }
+  }
+  for (const [rating, quantity] of [...rcdCounts.entries()].sort((a, b) => a[0] - b[0])) {
+    rows.push({
+      item: `RCD ${rating} A`,
+      unit: "cái",
+      quantity,
+      unitPriceVnd: CFG.unitPricesVnd.rcdPerRating,
+      amountVnd: quantity * CFG.unitPricesVnd.rcdPerRating,
+      note: "Cho các lộ bật bảo vệ dòng rò trong thuộc tính lộ.",
+    });
+  }
+
+  for (const panel of panels) {
+    if (panel.mainBreakerA !== null) {
+      rows.push({
+        item: `Aptomat tổng cho ${panel.panelName} ${panel.mainBreakerA} A`,
+        unit: "cái",
+        quantity: 1,
+        unitPriceVnd: CFG.unitPricesVnd.breakerPerRating,
+        amountVnd: CFG.unitPricesVnd.breakerPerRating,
+        note: "Theo tổng dòng của tủ sau hệ số đồng thời.",
+      });
+    }
   }
 
   const doorCount = data.elements.filter((el) => el.kind === "door").length;

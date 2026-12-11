@@ -3,6 +3,8 @@
  * Mọi kích thước đều theo milimét (mm) trong hệ toạ độ mặt bằng.
  */
 
+import { ELECTRICAL_CONFIG } from "@/config/electrical";
+
 export type Point = { x: number; y: number };
 
 export type Phase = "A" | "B" | "C" | "3P";
@@ -56,17 +58,57 @@ export type DeviceElement = {
   h: number;
   rotation: number;
   label: string;
+  /** Công suất định mức (W) — nguồn của mọi tính toán tải theo lộ. */
+  powerW: number;
+  /** Điện áp định mức (V). */
+  voltageV: number;
+  /** Hệ số công suất cosφ. */
+  powerFactor: number;
+  /** Độ cao lắp đặt so với sàn (mm) — dùng tính đoạn lên/xuống tường của dây. */
+  mountingHeightMm: number;
+  /** Lộ mà thiết bị thuộc về; null = chưa gán lộ. */
+  circuitId: string | null;
+  /** Chỉ tủ điện: hệ số đồng thời áp cho tổng tải của tủ. */
+  demandFactor?: number;
+  /** Chỉ tủ điện: tủ cha cấp nguồn; null = tủ tổng. */
+  parentPanelId?: string | null;
+};
+
+export type CircuitElement = {
+  id: string;
+  kind: "circuit";
+  name: string;
+  /** Id thiết bị tủ điện mà lộ thuộc về; null = chưa gán tủ. */
+  panelId: string | null;
+  phase: Phase | "";
+  /** Aptomat chọn tay (A); null = tự chọn theo dòng tính. */
+  breakerRatingA: number | null;
+  /** Có bảo vệ dòng rò RCD cho lộ này hay không. */
+  hasRcd: boolean;
+  /**
+   * Tổng tải nhập tay từ bản vẽ cũ (trước khi tải tính theo thiết bị).
+   * Chỉ dùng làm dự phòng khi lộ chưa có thiết bị nào — không mất dữ liệu cũ.
+   */
+  legacyLoadW?: number;
 };
 
 export type WireElement = {
   id: string;
   kind: "wire";
   points: Point[];
-  /** Tên lộ (vd. "Lộ 1 — chiếu sáng phòng khách"), do người dùng đặt. */
+  /** Tên hiển thị cũ (để tương thích) — tên lộ chính thức nằm ở CircuitElement. */
   circuit: string;
   phase: Phase | "";
-  /** Công suất dự kiến của lộ (W) — nhập tay để tham chiếu, tính toán ở Phần 3. */
+  /** @deprecated Từ Đợt 1 tải tính theo thiết bị trong lộ; giữ để chuyển đổi dữ liệu cũ. */
   loadW: number;
+  /** Lộ mà dây thuộc về; null = chưa gán. */
+  circuitId: string | null;
+  /** Thiết bị đầu dây (đi theo khi kéo thiết bị); null = đầu tự do. */
+  fromDeviceId: string | null;
+  /** Thiết bị cuối dây; null = đầu tự do. */
+  toDeviceId: string | null;
+  /** Cao độ đi dây trên tường (mm) để tính đoạn lên/xuống. */
+  routeHeightMm: number;
 };
 
 export type ImageElement = {
@@ -84,7 +126,7 @@ export type ImageElement = {
   name: string;
 };
 
-export type FloorElement = WallElement | DoorElement | WindowElement | DeviceElement | WireElement | ImageElement;
+export type FloorElement = WallElement | DoorElement | WindowElement | DeviceElement | WireElement | ImageElement | CircuitElement;
 
 export type FloorData = {
   elements: FloorElement[];
@@ -98,18 +140,35 @@ export type DeviceCatalogItem = {
   w: number;
   h: number;
   glyph: string;
+  powerW: number;
+  voltageV: number;
+  powerFactor: number;
+  mountingHeightMm: number;
 };
 
-export const DEVICE_CATALOG: DeviceCatalogItem[] = [
-  { type: "socket", label: "Ổ cắm", w: 120, h: 120, glyph: "O" },
-  { type: "switch", label: "Công tắc", w: 120, h: 120, glyph: "S" },
-  { type: "light-ceiling", label: "Đèn trần", w: 280, h: 280, glyph: "◯" },
-  { type: "light-wall", label: "Đèn tường", w: 180, h: 90, glyph: "D" },
-  { type: "fan", label: "Quạt trần", w: 1200, h: 1200, glyph: "Q" },
-  { type: "ac", label: "Điều hoà", w: 800, h: 280, glyph: "ĐH" },
-  { type: "panel", label: "Tủ điện (tủ phân phối)", w: 600, h: 400, glyph: "TB" },
-  { type: "breaker", label: "Aptomat nhánh", w: 140, h: 200, glyph: "CB" },
-];
+function catalogDefaults(type: DeviceType) {
+  return (
+    ELECTRICAL_CONFIG.deviceDefaults[type] ?? {
+      powerW: 0,
+      voltageV: ELECTRICAL_CONFIG.voltageSinglePhaseV,
+      powerFactor: ELECTRICAL_CONFIG.powerFactorDefault,
+      mountingHeightMm: 300,
+    }
+  );
+}
+
+export const DEVICE_CATALOG: DeviceCatalogItem[] = (
+  [
+    { type: "socket", label: "Ổ cắm", w: 120, h: 120, glyph: "O" },
+    { type: "switch", label: "Công tắc", w: 120, h: 120, glyph: "S" },
+    { type: "light-ceiling", label: "Đèn trần", w: 280, h: 280, glyph: "◯" },
+    { type: "light-wall", label: "Đèn tường", w: 180, h: 90, glyph: "D" },
+    { type: "fan", label: "Quạt trần", w: 1200, h: 1200, glyph: "Q" },
+    { type: "ac", label: "Điều hoà", w: 800, h: 280, glyph: "ĐH" },
+    { type: "panel", label: "Tủ điện (tủ phân phối)", w: 600, h: 400, glyph: "TB" },
+    { type: "breaker", label: "Aptomat nhánh", w: 140, h: 200, glyph: "CB" },
+  ] as const
+).map((item) => ({ ...item, ...catalogDefaults(item.type) }));
 
 export function deviceCatalogItem(type: DeviceType): DeviceCatalogItem {
   return DEVICE_CATALOG.find((item) => item.type === type) ?? DEVICE_CATALOG[0];
@@ -202,6 +261,7 @@ export function rotatePointAround(point: Point, center: Point, degrees: number):
 }
 
 export function elementCenter(element: FloorElement): Point {
+  if (element.kind === "circuit") return { x: 0, y: 0 };
   if (element.kind === "wall" || element.kind === "wire") {
     const sum = element.points.reduce(
       (acc, p) => ({ x: acc.x + p.x, y: acc.y + p.y }),
@@ -214,6 +274,7 @@ export function elementCenter(element: FloorElement): Point {
 }
 
 export function rotateElement(element: FloorElement, degrees: number): FloorElement {
+  if (element.kind === "circuit") return element;
   const center = elementCenter(element);
   if (element.kind === "wall" || element.kind === "wire") {
     return {
@@ -233,6 +294,7 @@ export function rotateElement(element: FloorElement, degrees: number): FloorElem
 }
 
 export function translateElement(element: FloorElement, dx: number, dy: number): FloorElement {
+  if (element.kind === "circuit") return element;
   if (element.kind === "wall" || element.kind === "wire") {
     return { ...element, points: element.points.map((p) => ({ x: p.x + dx, y: p.y + dy })) };
   }
@@ -244,15 +306,154 @@ export function duplicateElements(
   ids: string[],
   offsetMm = 200,
 ): FloorElement[] {
+  const idMap = new Map<string, string>();
+  for (const id of ids) {
+    if (elements.some((element) => element.id === id)) idMap.set(id, createElementId());
+  }
+
   const copies: FloorElement[] = [];
   for (const id of ids) {
     const source = elements.find((element) => element.id === id);
     if (!source) continue;
     const copy = translateElement(structuredClone(source), offsetMm, offsetMm);
-    copy.id = createElementId();
+    copy.id = idMap.get(id) ?? createElementId();
+    if (copy.kind === "device") {
+      if (copy.circuitId && idMap.has(copy.circuitId)) copy.circuitId = idMap.get(copy.circuitId) ?? null;
+      if (copy.parentPanelId && idMap.has(copy.parentPanelId)) {
+        copy.parentPanelId = idMap.get(copy.parentPanelId) ?? null;
+      }
+    }
+    if (copy.kind === "circuit" && copy.panelId && idMap.has(copy.panelId)) {
+      copy.panelId = idMap.get(copy.panelId) ?? null;
+    }
+    if (copy.kind === "wire") {
+      copy.fromDeviceId =
+        copy.fromDeviceId && idMap.has(copy.fromDeviceId) ? idMap.get(copy.fromDeviceId) ?? null : copy.fromDeviceId;
+      copy.toDeviceId =
+        copy.toDeviceId && idMap.has(copy.toDeviceId) ? idMap.get(copy.toDeviceId) ?? null : copy.toDeviceId;
+      if (copy.circuitId && idMap.has(copy.circuitId)) copy.circuitId = idMap.get(copy.circuitId) ?? null;
+    }
     copies.push(copy);
   }
   return copies;
+}
+
+/**
+ * Dịch chuyển các phần tử đã chọn; dây nối tới thiết bị bị kéo sẽ đi theo ở
+ * đầu mút gắn với thiết bị đó (điểm giữa giữ nguyên nên dây co giãn theo).
+ */
+export function translateElementsWithAttachments(
+  elements: FloorElement[],
+  ids: string[],
+  dx: number,
+  dy: number,
+): FloorElement[] {
+  const moved = new Set(ids);
+  return elements.map((element) => {
+    if (moved.has(element.id)) return translateElement(element, dx, dy);
+    if (element.kind !== "wire") return element;
+    const points = element.points.map((point, index) => {
+      const isFrom = index === 0 && element.fromDeviceId && moved.has(element.fromDeviceId);
+      const isTo =
+        index === element.points.length - 1 &&
+        element.toDeviceId &&
+        moved.has(element.toDeviceId);
+      return isFrom || isTo ? { x: point.x + dx, y: point.y + dy } : point;
+    });
+    return { ...element, points };
+  });
+}
+
+export const CIRCUIT_COLORS = [
+  "#cf4b4b",
+  "#2b93b8",
+  "#e8a13a",
+  "#2f9b6d",
+  "#7c5cbf",
+  "#d14d8f",
+  "#3f7fbf",
+  "#8a94a6",
+];
+
+export function circuitColor(circuitId: string | null, circuits: CircuitElement[]): string {
+  if (!circuitId) return "#8a94a6";
+  const index = circuits.findIndex((circuit) => circuit.id === circuitId);
+  if (index < 0) return "#8a94a6";
+  return CIRCUIT_COLORS[index % CIRCUIT_COLORS.length] ?? "#8a94a6";
+}
+
+/** Chiều dài dây đầy đủ (mm): đoạn trên mặt bằng + đoạn lên/xuống tường tới cao độ đi dây. */
+export function wireLengthMm(wire: WireElement, elements: FloorElement[]): number {
+  const planMm = polylineLength(wire.points);
+  const byId = new Map(elements.map((el) => [el.id, el]));
+  const mountOf = (deviceId: string | null): number => {
+    const device = deviceId ? byId.get(deviceId) : undefined;
+    return device?.kind === "device" ? device.mountingHeightMm : 300;
+  };
+  const route = wire.routeHeightMm || ELECTRICAL_CONFIG.defaultRouteHeightMm;
+  const up = Math.max(0, route - mountOf(wire.fromDeviceId));
+  const down = Math.max(0, route - mountOf(wire.toDeviceId));
+  return planMm + up + down;
+}
+
+/**
+ * Chuyển dữ liệu bản vẽ cũ (trước Đợt 1) sang mô hình mới mà không mất thông tin:
+ * - Thiết bị thiếu trường mới → điền mặc định theo loại thiết bị trong cấu hình.
+ * - Dây cũ (chưa có circuitId) → gom theo tên lộ + pha thành CircuitElement,
+ *   tải nhập tay cũ chuyển vào circuit.legacyLoadW làm dự phòng.
+ * Hàm idempotent: chạy lại trên dữ liệu mới không thay đổi gì.
+ */
+export function migrateFloorData(raw: FloorData): FloorData {
+  const elements = structuredClone(raw.elements ?? []) as FloorElement[];
+  const createdCircuits: CircuitElement[] = [];
+  const legacyGroups = new Map<string, CircuitElement>();
+
+  for (const element of elements) {
+    if (element.kind === "device") {
+      const defaults = catalogDefaults(element.deviceType);
+      element.powerW ??= defaults.powerW;
+      element.voltageV ??= defaults.voltageV;
+      element.powerFactor ??= defaults.powerFactor;
+      element.mountingHeightMm ??= defaults.mountingHeightMm;
+      element.circuitId ??= null;
+      if (element.deviceType === "panel") {
+        element.parentPanelId ??= null;
+        element.demandFactor ??= ELECTRICAL_CONFIG.demandFactorDefault;
+      }
+    }
+    if (element.kind === "circuit") {
+      element.panelId ??= null;
+      element.breakerRatingA ??= null;
+      element.hasRcd ??= false;
+    }
+    if (element.kind === "wire") {
+      element.routeHeightMm ||= ELECTRICAL_CONFIG.defaultRouteHeightMm;
+      element.fromDeviceId ??= null;
+      element.toDeviceId ??= null;
+      if (!element.circuitId) {
+        const key = `${element.circuit.trim()}|${element.phase}`;
+        let circuit = legacyGroups.get(key);
+        if (!circuit) {
+          circuit = {
+            id: createElementId(),
+            kind: "circuit",
+            name: element.circuit.trim() || `Lộ ${createdCircuits.length + 1}`,
+            panelId: null,
+            phase: element.phase,
+            breakerRatingA: null,
+            hasRcd: false,
+            legacyLoadW: 0,
+          };
+          legacyGroups.set(key, circuit);
+          createdCircuits.push(circuit);
+        }
+        element.circuitId = circuit.id;
+        circuit.legacyLoadW = (circuit.legacyLoadW ?? 0) + (element.loadW ?? 0);
+      }
+    }
+  }
+
+  return { elements: [...elements, ...createdCircuits] };
 }
 
 /** Đổi bề rộng thật của ảnh nền và co giãn chiều cao theo đúng tỷ lệ ảnh. */
@@ -281,7 +482,7 @@ export function dataBounds(data: FloorData): { minX: number; minY: number; maxX:
       minY = Math.min(minY, element.y - element.h / 2);
       maxX = Math.max(maxX, element.x + element.w / 2);
       maxY = Math.max(maxY, element.y + element.h / 2);
-    } else {
+    } else if (element.kind === "door" || element.kind === "window") {
       minX = Math.min(minX, element.x - element.width / 2);
       minY = Math.min(minY, element.y - 100);
       maxX = Math.max(maxX, element.x + element.width / 2);

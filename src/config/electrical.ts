@@ -24,6 +24,25 @@ export const ELECTRICAL_CONFIG = {
   phaseImbalanceWarningPercent: 15,
   /** Dòng điện định mức aptomat tiêu chuẩn (A) — dãy thông dụng IEC 60898. */
   breakerRatingsA: [6, 10, 16, 20, 25, 32, 40, 50, 63, 80, 100, 125],
+  /** Dòng định mức RCD tiêu chuẩn (A) — chọn giá trị nhỏ nhất ≥ aptomat của lộ. */
+  rcdRatingsA: [16, 25, 40, 63, 80, 100],
+  /** Chiều cao đi dây trên tường (mm) — dây lên từ thiết bị tới cao độ này rồi xuống thiết bị kia. */
+  defaultRouteHeightMm: 2600,
+  /**
+   * Công suất/điện áp/cosφ/độ cao lắp mặc định theo loại thiết bị khi mới đặt.
+   * ⚠️ Giá trị giả định để tính sơ bộ — sửa trực tiếp tại đây cho từng công trình,
+   * kỹ sư xác nhận theo thiết bị thực tế.
+   */
+  deviceDefaults: {
+    socket: { powerW: 1000, voltageV: 220, powerFactor: 0.85, mountingHeightMm: 300 },
+    switch: { powerW: 0, voltageV: 220, powerFactor: 1, mountingHeightMm: 1200 },
+    "light-ceiling": { powerW: 18, voltageV: 220, powerFactor: 0.9, mountingHeightMm: 2600 },
+    "light-wall": { powerW: 12, voltageV: 220, powerFactor: 0.9, mountingHeightMm: 2200 },
+    fan: { powerW: 75, voltageV: 220, powerFactor: 0.8, mountingHeightMm: 2600 },
+    ac: { powerW: 1500, voltageV: 220, powerFactor: 0.85, mountingHeightMm: 2200 },
+    panel: { powerW: 0, voltageV: 380, powerFactor: 1, mountingHeightMm: 1500 },
+    breaker: { powerW: 0, voltageV: 220, powerFactor: 1, mountingHeightMm: 1500 },
+  } as Record<string, { powerW: number; voltageV: number; powerFactor: number; mountingHeightMm: number }>,
   /**
    * Dòng cho phép của dây đồng PVC (A) theo tiết diện (mm²).
    * ⚠️ BẢNG SƠ BỘ CHƯA XÁC MINH — thay bằng số liệu đã kiểm chứng
@@ -71,6 +90,7 @@ export const ELECTRICAL_CONFIG = {
       breaker: 150000,
     } as Record<string, number>,
     breakerPerRating: 150000,
+    rcdPerRating: 450000,
     doorPerUnit: 1200000,
     windowPerUnit: 900000,
     wallPerMeterLength: 0,
