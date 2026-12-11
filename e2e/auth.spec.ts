@@ -8,7 +8,7 @@ async function login(page: Page, email: string, password: string) {
   await page.goto("/dang-nhap");
   await page.getByLabel("Email công ty").fill(email);
   await page.getByLabel("Mật khẩu", { exact: true }).fill(password);
-  await page.getByRole("button", { name: "Đăng nhập" }).click();
+  await page.getByRole("button", { name: "Đăng nhập", exact: true }).click();
   await page.waitForURL("**/du-an");
 }
 
@@ -38,6 +38,32 @@ test("đăng ký với mã mời sai bị chặn ở server", async ({ page }) =
     "Mã mời không hợp lệ",
   );
   await expect(page).toHaveURL(/\/dang-ky/);
+});
+
+test("nút đăng nhập admin demo chỉ hiện khi bật DEMO_ADMIN_ENABLED", async ({ page }) => {
+  const enabled = ["1", "true", "yes"].includes(
+    (process.env.DEMO_ADMIN_ENABLED ?? "").trim().toLowerCase(),
+  );
+
+  await page.goto("/dang-nhap");
+  const demoButton = page.getByRole("button", { name: "Đăng nhập admin demo" });
+
+  if (!enabled) {
+    await expect(demoButton).toHaveCount(0);
+    return;
+  }
+
+  await expect(demoButton).toBeVisible();
+  await demoButton.click();
+  await page.waitForURL("**/du-an");
+  await expect(page.getByText("Toàn quyền")).toBeVisible();
+
+  await page.goto("/quan-tri");
+  await expect(
+    page.getByRole("heading", { name: "Người dùng & mã mời" }),
+  ).toBeVisible();
+
+  await logout(page);
 });
 
 test.describe("luồng quản trị", () => {
