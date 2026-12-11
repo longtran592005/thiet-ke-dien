@@ -150,7 +150,7 @@ cookie, **không** phải lớp bảo mật. Vai trò lạ luôn bị hạ về 
 
 ## Triển khai lên Vercel
 
-### 0. Đẩy mã nguồn lên GitHub (từ máy của bạn)
+### 0. Đẩy mã nguồn lên GitHub
 
 Repo GitHub còn trống và nhánh local `main` đã trỏ vào bản Giai đoạn 1. Từ thư mục
 dự án, chạy (lần đầu cần đăng nhập GitHub qua trình duyệt/Git Credential Manager):
@@ -196,72 +196,56 @@ Neon khác nhau nên mọi chuỗi kết nối/secret dưới đây cũng khác 
 | `BETTER_AUTH_TRUSTED_ORIGINS` | Origin được phép gọi API đăng nhập (chống CSRF) | Preview: mẫu wildcard `https://*-<team-slug>.vercel.app` (thay `<team-slug>` bằng slug team Vercel thật, xem URL preview đầu tiên). Production: để trống nếu chỉ dùng miền chính |
 | `BLOB_READ_WRITE_TOKEN` | Token Vercel Blob (tải tệp riêng tư) | Vercel → Storage → Blob. Chỉ cần từ Giai đoạn 2 |
 
-`ADMIN_EMAIL` / `ADMIN_PASSWORD` / `ADMIN_NAME` chỉ dùng khi chạy script tạo admin
-(mục 3) — đặt tạm trong phiên PowerShell, **không** lưu lâu dài trên Vercel.
+Đặt `ADMIN_EMAIL` / `ADMIN_PASSWORD` / `ADMIN_NAME` ở phạm vi **Production** cho lần
+deploy đầu: build script dùng chúng để tạo quản trị viên đầu tiên **chỉ khi hệ thống
+chưa có admin nào** (xem mục 3). Deploy thành công lần đầu xong có thể xoá các biến
+này khỏi Vercel — từ đó script tự bỏ qua, không cần và không đổi mật khẩu hiện tại.
 
 `BLOB_READ_WRITE_TOKEN` sẽ được thêm ở giai đoạn 2 khi bật Vercel Blob. Blob dùng
 quyền **private**; tệp được tải trực tiếp từ trình duyệt bằng token tạm (giới hạn
 4,5 MB thân request của hàm Vercel).
 
-### 3. Chạy migration và tạo admin trên Neon (Production, rồi Preview)
+### 3. Migration và tạo admin: tự động khi build trên Vercel
 
-Chạy từ máy, trong thư mục dự án. Cần cài đủ devDependencies (`drizzle-kit` và
-driver `postgres` nằm ở devDependencies nên không dùng `npm ci --omit=dev`).
+Không cần chạy lệnh tay cho Production. `vercel.json` đặt **Build Command** là
+`npm run build`, và `scripts/vercel-build.mjs` thực hiện theo `VERCEL_ENV`:
 
-Sinh secret (mỗi môi trường một lần):
+- **Production:** chạy migration bằng `DATABASE_URL_UNPOOLED` (chuỗi Direct
+  connection của Neon) → tạo quản trị viên đầu tiên **chỉ khi chưa có admin nào**
+  (dùng `ADMIN_EMAIL`/`ADMIN_PASSWORD` ở phạm vi Production; không ghi đè mật khẩu,
+  không in mật khẩu ra log) → `next build`. Lỗi ở bước nào thì dừng build ngay,
+  Vercel không deploy bản lỗi. Migration chỉ áp dụng các file đã sinh trong
+  `drizzle/` — không có bước xoá dữ liệu tự động; thay đổi phá dữ liệu phải được
+  duyệt riêng trong pull request.
+- **Preview:** mặc định **bỏ qua hoàn toàn** migration/tạo admin để không bao giờ
+  chạm vào database production. Chỉ khi Preview có database riêng và đặt
+  `ALLOW_PREVIEW_MIGRATE=1` ở phạm vi Preview thì build Preview mới migrate/seed
+  lên database Preview đó.
+- Thiếu `DATABASE_URL_UNPOOLED` ở môi trường cần migrate → build dừng với thông
+  báo hướng dẫn, không âm thầm dùng chuỗi kết nối khác.
 
-```powershell
-node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
-```
-
-Production — thay `<...>` bằng chuỗi **Direct connection** của DB Production:
-
-```powershell
-npm ci
-$env:DATABASE_URL_UNPOOLED = "postgresql://<user>:<pass>@<host>-<...>...neon.tech/<db>?sslmode=require"
-npm run db:migrate
-$env:ADMIN_EMAIL = "admin@congty.vn"
-$env:ADMIN_PASSWORD = "<mat-khau-admin-manh>"
-$env:ADMIN_NAME = "Quản trị viên"
-npm run db:seed-admin
-Remove-Item Env:DATABASE_URL_UNPOOLED
-Remove-Item Env:ADMIN_PASSWORD
-```
-
-Preview — lặp lại y hệt với chuỗi Direct connection của **DB Preview** và mật khẩu
-admin của Preview (email có thể giống Production vì hai database tách biệt):
-
-```powershell
-$env:DATABASE_URL_UNPOOLED = "postgresql://<user>:<pass>@<host-preview>...neon.tech/<db-preview>?sslmode=require"
-npm run db:migrate
-$env:ADMIN_PASSWORD = "<mat-khau-admin-preview>"
-npm run db:seed-admin
-Remove-Item Env:DATABASE_URL_UNPOOLED
-Remove-Item Env:ADMIN_PASSWORD
-```
-
-Lưu ý:
-
-- `db:seed-admin` chạy lại được: nếu tài khoản đã tồn tại, script chỉ nâng vai trò
-  lên `admin`, không đổi mật khẩu.
-- Các biến `$env:` chỉ có hiệu lực trong phiên PowerShell hiện tại; đóng cửa sổ là mất.
-- Sau khi tạo xong, đăng nhập bằng tài khoản admin, đổi mật khẩu/tạo tài khoản riêng
-  rồi hạ quyền tài khoản khởi tạo nếu muốn.
+Việc chạy tay `npm run db:migrate` / `npm run db:seed-admin` chỉ còn cần cho máy
+local (mục “Bắt đầu nhanh”) hoặc khi khắc phục sự cố; cùng một script seed an toàn
+nên chạy lại bao nhiêu lần cũng không tạo thêm admin.
 
 ### 4. Import dự án vào Vercel (giao diện web)
 
 1. Vercel → **Add New → Project** → Import repo `thiet-ke-dien`. Framework được nhận
-   diện là **Next.js**, Root Directory giữ nguyên `./`.
+   diện là **Next.js**, Root Directory giữ nguyên `./`, **Build Command** để là
+   `npm run build` (đã khai báo trong `vercel.json`; nếu dashboard ghi đè thì đặt lại
+   đúng giá trị này — đây là bước chạy migration/tạo admin tự động).
 2. Trước lần deploy đầu, thêm các biến ở mục 2 cho đúng phạm vi Production/Preview
    (đổi biến môi trường xong phải **Redeploy** ở mục Deployments thì bản mới nhận).
-3. Bấm Deploy. URL Production dùng để kiểm tra mục 5.
+3. Bấm Deploy. Lần build Production đầu tiên sẽ tự tạo bảng và tài khoản admin.
+   URL Production dùng để kiểm tra mục 5.
 
-`vercel.json` chỉ khai báo framework và region:
+`vercel.json` khai báo framework, build command và region:
 
 ```json
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
+  "buildCommand": "npm run build",
   "regions": ["sin1"]
 }
 ```
