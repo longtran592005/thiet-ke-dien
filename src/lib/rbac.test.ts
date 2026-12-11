@@ -3,6 +3,7 @@ import {
   can,
   canChangeUserRole,
   canDeleteProject,
+  canEditProjectDrawing,
   CAPABILITIES,
   parseRole,
   ROLES,
@@ -74,5 +75,22 @@ describe("đổi vai trò người dùng", () => {
   it("kỹ sư và chỉ xem không đổi được vai trò", () => {
     expect(canChangeUserRole("engineer", "u1", "u2")).toBe(false);
     expect(canChangeUserRole("viewer", "u1", "u2")).toBe(false);
+  });
+});
+
+describe("quyền sửa bản vẽ theo chủ dự án (Phần 1)", () => {
+  it("admin sửa được bản vẽ của mọi dự án", () => {
+    expect(canEditProjectDrawing("admin", "admin-1", "owner-9")).toBe(true);
+    expect(canEditProjectDrawing("admin", "admin-1", null)).toBe(true);
+  });
+
+  it("kỹ sư chỉ sửa bản vẽ của mình, không sửa của đồng nghiệp", () => {
+    expect(canEditProjectDrawing("engineer", "user-1", "user-1")).toBe(true);
+    expect(canEditProjectDrawing("engineer", "user-1", "user-2")).toBe(false);
+    expect(canEditProjectDrawing("engineer", "user-1", null)).toBe(false);
+  });
+
+  it("chỉ xem không sửa được bản vẽ kể cả của mình", () => {
+    expect(canEditProjectDrawing("viewer", "user-1", "user-1")).toBe(false);
   });
 });

@@ -1,0 +1,66 @@
+import { test, expect, type Page } from "@playwright/test";
+
+const demoEnabled = ["1", "true", "yes"].includes(
+  (process.env.DEMO_ADMIN_ENABLED ?? "").trim().toLowerCase(),
+);
+
+async function worldClick(page: Page, worldX: number, worldY: number) {
+  const canvas = page.getByTestId("floorplan-canvas");
+  await canvas.scrollIntoViewIfNeeded();
+  await expect
+    .poll(async () => Number((await canvas.getAttribute("data-scale")) ?? "0"))
+    .toBeGreaterThan(0);
+  const box = await canvas.boundingBox();
+  if (!box) throw new Error("Không lấy được khung canvas");
+  const scale = Number(await canvas.getAttribute("data-scale"));
+  const tx = Number(await canvas.getAttribute("data-tx"));
+  const ty = Number(await canvas.getAttribute("data-ty"));
+  await page.mouse.click(box.x + worldX * scale + tx, box.y + worldY * scale + ty);
+}
+
+test.skip(!demoEnabled, "Cần DEMO_ADMIN_ENABLED=1 trong .env.local để chạy kiểm thử trình vẽ.");
+
+test.use({ viewport: { width: 1440, height: 900 } });
+
+test("vẽ tường, đặt thiết bị và tự lưu bản vẽ", async ({ page }) => {
+  const suffix = `${Date.now()}-${Math.floor(Math.random() * 10_000)}`;
+  const projectName = `Dự án mặt bằng ${suffix}`;
+
+  await page.goto("/dang-nhap");
+  await page.getByRole("button", { name: "Đăng nhập admin demo" }).click();
+  await page.waitForURL("**/du-an");
+
+  await page.getByText("Tạo dự án mới", { exact: true }).click();
+  await page.getByLabel("Tên dự án").fill(projectName);
+  await page.getByRole("button", { name: "Tạo dự án" }).click();
+  await page.getByRole("heading", { name: projectName }).waitFor();
+
+  await page.getByLabel("Tên tầng").fill("Tầng 1 — kiểm thử");
+  await page.getByLabel("Cao độ (số tầng)").fill("1");
+  await page.getByRole("button", { name: "Tạo tầng" }).click();
+  await page.waitForURL("**floor=*");
+  await expect(page.getByTestId("floorplan-canvas")).toBeVisible();
+  await page.waitForTimeout(700);
+
+  await page.getByRole("button", { name: /Vẽ tường/ }).click();
+  await worldClick(page, 0, 0);
+  await worldClick(page, 3000, 0);
+  await worldClick(page, 3000, 2000);
+  await page.keyboard.press("Enter");
+
+  await page.getByRole("button", { name: /Ổ cắm/ }).click();
+  await worldClick(page, 1000, 1000);
+
+  await expect(page.getByText(/Đã lưu v/)).toBeVisible({ timeout: 20_000 });
+
+  await page.reload();
+  await expect(
+    page.locator('[data-testid="floorplan-canvas"] text').filter({ hasText: "3000" }).first(),
+  ).toBeVisible();
+  await expect(page.getByText(/2 đối tượng/)).toBeVisible();
+
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Xóa dự án" }).click();
+  await page.waitForURL("**/du-an");
+  await expect(page.getByText(projectName)).toHaveCount(0);
+});
