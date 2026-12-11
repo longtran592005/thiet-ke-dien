@@ -22,13 +22,38 @@ function run(command, label) {
   });
   if (result.status !== 0) {
     console.error(`[build] Lỗi ở bước "${label}" — dừng build.`);
-    if (label.includes("migration")) {
-      console.error(
-        "[build] Gợi ý: kiểm tra DATABASE_URL_UNPOOLED ở đúng phạm vi môi trường " +
-          "là chuỗi Direct connection thật của Neon (host không chứa 'xxx', " +
-          "không dùng chuỗi Pooled '-pooler' cho migration).",
-      );
-    }
+    process.exit(result.status ?? 1);
+  }
+}
+
+function cleanOutput(text) {
+  // drizzle-kit vẽ spinner bằng \r và ký tự braille; lọc các mảnh đó để
+  // thông báo lỗi thật không bị nuốt mất trong log của Vercel.
+  return text
+    .split(/\r\n|\r|\n/)
+    .filter((line) => !line.includes("applying migrations"))
+    .filter((line) => !/^[\s⣾⣽⣻⢿⡿⣟⣯⣷⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]+$/.test(line.trim()))
+    .join("\n")
+    .trim();
+}
+
+function runMigrate() {
+  console.log("\n[build] Chạy migration database: node scripts/migrate.mjs");
+  const result = spawnSync("node scripts/migrate.mjs", {
+    shell: true,
+    encoding: "utf8",
+    maxBuffer: 20 * 1024 * 1024,
+    env: process.env,
+  });
+  const output = cleanOutput(`${result.stdout ?? ""}\n${result.stderr ?? ""}`);
+  if (output) console.log(output);
+  if (result.status !== 0) {
+    console.error('[build] Lỗi ở bước "Chạy migration database" — dừng build.');
+    console.error(
+      "[build] Gợi ý: kiểm tra DATABASE_URL_UNPOOLED ở đúng phạm vi môi trường " +
+        "là chuỗi Direct connection thật của Neon (host không chứa 'xxx', " +
+        "không dùng chuỗi Pooled '-pooler' cho migration).",
+    );
     process.exit(result.status ?? 1);
   }
 }
@@ -72,6 +97,11 @@ function prepareDatabaseUrl() {
       console.log("[build] Đã loại bỏ channel_binding không tương thích với driver.");
     }
     process.env.DATABASE_URL_UNPOOLED = url.toString();
+    console.log(
+      `[build] Đích migration: host=${url.hostname} ` +
+        `sslmode=${url.searchParams.get("sslmode") ?? "(không có)"} ` +
+        `pooled=${url.hostname.includes("-pooler")}`,
+    );
   }
 }
 
@@ -92,7 +122,7 @@ if (isProduction || previewMayMigrate) {
   }
 
   prepareDatabaseUrl();
-  run("npx drizzle-kit migrate", "Chạy migration database");
+  runMigrate();
   run(
     "npx tsx scripts/seed-admin.ts",
     "Tạo quản trị viên đầu tiên nếu chưa có admin nào",
