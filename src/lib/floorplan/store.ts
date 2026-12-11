@@ -2,13 +2,16 @@
 
 import { create } from "zustand";
 import {
+  alignElements,
   duplicateElements,
+  mirrorElements,
   rotateElement,
   translateElementsWithAttachments,
+  type AlignMode,
   type FloorElement,
 } from "./model";
 
-export type EditorTool = "select" | "wall" | "door" | "window" | "device" | "wire" | "measure";
+export type EditorTool = "select" | "wall" | "door" | "window" | "device" | "wire" | "measure" | "room";
 
 const HISTORY_LIMIT = 80;
 
@@ -31,6 +34,8 @@ type EditorState = {
   deleteElements: (ids: string[]) => void;
   duplicateElementsById: (ids: string[]) => string[];
   rotateElements: (ids: string[], degrees: number) => void;
+  mirrorElementsById: (ids: string[]) => void;
+  alignElementsById: (ids: string[], mode: AlignMode) => void;
   undo: () => void;
   redo: () => void;
   loadElements: (elements: FloorElement[]) => void;
@@ -130,6 +135,18 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
         state.elements.map((el) => (ids.includes(el.id) ? rotateElement(el, degrees) : el)),
       ),
     );
+  },
+
+  mirrorElementsById: (ids) => {
+    const state = get();
+    if (ids.length === 0) return;
+    set(withHistory(state, mirrorElements(state.elements, ids)));
+  },
+
+  alignElementsById: (ids, mode) => {
+    const state = get();
+    if (ids.length === 0) return;
+    set(withHistory(state, alignElements(state.elements, ids, mode)));
   },
 
   undo: () => {

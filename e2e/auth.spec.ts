@@ -89,7 +89,7 @@ test.describe("luồng quản trị", () => {
     await page.getByLabel("Tên dự án").fill(projectName);
     await page.getByLabel("Loại công trình").selectOption("office");
     await page.getByLabel("Mô tả (không bắt buộc)").fill("Dự án tạo bởi kiểm thử tự động.");
-    await page.getByRole("button", { name: "Tạo dự án" }).click();
+    await page.getByRole("button", { name: "Tạo dự án", exact: true }).click();
 
     await expect(
       page.getByRole("heading", { name: projectName }),

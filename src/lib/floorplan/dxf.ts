@@ -2,7 +2,9 @@ import {
   dataBounds,
   deviceCatalogItem,
   rotatePointAround,
+  wallVisibleSegments,
   type FloorData,
+  type OpeningElement,
   type Point,
 } from "./model";
 
@@ -187,12 +189,16 @@ export function generateDxf(data: FloorData, meta: DxfMeta = {}): string {
   // ENTITIES
   out.push(pair(0, "SECTION"), pair(2, "ENTITIES"));
 
+  const openingsAll = data.elements.filter(
+    (el): el is OpeningElement => el.kind === "door" || el.kind === "window",
+  );
+
   for (const element of data.elements) {
     if (element.kind === "wall") {
       const half = element.thickness / 2;
-      for (let i = 1; i < element.points.length; i += 1) {
-        const a = element.points[i - 1];
-        const b = element.points[i];
+      for (const seg of wallVisibleSegments(element, openingsAll)) {
+        const a = seg.a;
+        const b = seg.b;
         const len = Math.hypot(b.x - a.x, b.y - a.y);
         if (len < 1e-9) continue;
         const nx = (-(b.y - a.y) / len) * half;
@@ -202,6 +208,25 @@ export function generateDxf(data: FloorData, meta: DxfMeta = {}): string {
         out.push(...line("TUONG", offsetPoint(b, -nx, -ny), offsetPoint(a, -nx, -ny)));
         out.push(...line("TUONG", offsetPoint(a, -nx, -ny), offsetPoint(a, nx, ny)));
       }
+    } else if (element.kind === "room") {
+      const corners = [
+        { x: element.x - element.w / 2, y: element.y - element.h / 2 },
+        { x: element.x + element.w / 2, y: element.y - element.h / 2 },
+        { x: element.x + element.w / 2, y: element.y + element.h / 2 },
+        { x: element.x - element.w / 2, y: element.y + element.h / 2 },
+      ];
+      for (let i = 0; i < 4; i += 1) {
+        out.push(...line("GHI_CHU", corners[i], corners[(i + 1) % 4]));
+      }
+      const area = ((element.w * element.h) / 1_000_000).toFixed(1);
+      out.push(
+        ...text(
+          "GHI_CHU",
+          { x: element.x, y: element.y },
+          200,
+          `${element.name || "Phong"} ${area} m2`,
+        ),
+      );
     } else if (element.kind === "door") {
       const dir = dirFromAngle(element.angle);
       const perp = { x: -dir.y, y: dir.x };
