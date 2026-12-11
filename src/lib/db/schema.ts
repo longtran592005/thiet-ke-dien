@@ -7,6 +7,7 @@ import {
   jsonb,
   pgEnum,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -25,6 +26,8 @@ export const user = pgTable("user", {
   image: text("image"),
   /** admin | engineer | viewer — xem src/lib/rbac.ts */
   role: text("role").default("engineer").notNull(),
+  /** Thời điểm bị quản trị viên vô hiệu hoá; null = đang hoạt động. */
+  disabledAt: timestamp("disabled_at", { withTimezone: true }),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
@@ -184,15 +187,24 @@ export const signupTickets = pgTable(
   (table) => [index("signup_tickets_email_idx").on(table.email)],
 );
 
-/** Đếm số lần đăng nhập sai theo email, lưu trong DB (không dùng RAM server). */
-export const loginAttempts = pgTable("login_attempts", {
-  email: text("email").primaryKey(),
-  failedCount: integer("failed_count").default(0).notNull(),
-  lockedUntil: timestamp("locked_until", { withTimezone: true }),
-  firstFailedAt: timestamp("first_failed_at", { withTimezone: true }).defaultNow().notNull(),
-  lastFailedAt: timestamp("last_failed_at", { withTimezone: true }).defaultNow().notNull(),
-  lastIp: text("last_ip"),
-});
+/**
+ * Đếm lần đăng nhập sai theo (email, ip) — khoá chính gồm hai cột.
+ * Hàng tổng hợp dùng ip="*" cho theo-email và email="*" cho theo-IP.
+ * Lưu trong DB (không dùng RAM server) để dùng chung giữa các instance serverless.
+ */
+export const loginAttempts = pgTable(
+  "login_attempts",
+  {
+    email: text("email").notNull(),
+    ip: text("ip").default("").notNull(),
+    failedCount: integer("failed_count").default(0).notNull(),
+    lockedUntil: timestamp("locked_until", { withTimezone: true }),
+    firstFailedAt: timestamp("first_failed_at", { withTimezone: true }).defaultNow().notNull(),
+    lastFailedAt: timestamp("last_failed_at", { withTimezone: true }).defaultNow().notNull(),
+    lastIp: text("last_ip"),
+  },
+  (table) => [primaryKey({ columns: [table.email, table.ip] })],
+);
 
 export type UserRow = typeof user.$inferSelect;
 export type ProjectRow = typeof projects.$inferSelect;

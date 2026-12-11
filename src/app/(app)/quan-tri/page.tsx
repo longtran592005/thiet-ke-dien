@@ -5,9 +5,10 @@ import { revokeInviteAction } from "@/app/actions/admin";
 import { CopyButton } from "@/components/admin/copy-button";
 import { CreateInviteForm } from "@/components/admin/create-invite-form";
 import { UserRoleForm } from "@/components/admin/user-role-form";
+import { UserSecurityActions } from "@/components/admin/user-security-actions";
 import { Badge } from "@/components/ui/badge";
 import { getDb } from "@/lib/db";
-import { invites, user } from "@/lib/db/schema";
+import { invites, loginAttempts, user } from "@/lib/db/schema";
 import { formatDate, formatDateTime, initials } from "@/lib/format";
 import { parseRole, ROLE_LABELS } from "@/lib/rbac";
 import { requireCapability } from "@/lib/session";
@@ -37,6 +38,7 @@ export default async function AdminPage() {
         name: user.name,
         email: user.email,
         role: user.role,
+        disabledAt: user.disabledAt,
         createdAt: user.createdAt,
       })
       .from(user)
@@ -58,6 +60,12 @@ export default async function AdminPage() {
       .orderBy(desc(invites.createdAt))
       .limit(100),
   ]);
+
+  const lockedRows = await db
+    .select({ email: loginAttempts.email })
+    .from(loginAttempts)
+    .where(sql`${loginAttempts.ip} = '*' AND ${loginAttempts.lockedUntil} > now()`);
+  const lockedEmails = new Set(lockedRows.map((row) => row.email));
 
   const adminCount = users.filter((entry) => parseRole(entry.role) === "admin").length;
   const activeInvites = inviteRows.filter((invite) => inviteState(invite) === "active").length;
@@ -204,20 +212,22 @@ export default async function AdminPage() {
           <div>
             <h2 className="text-[14.5px] font-bold text-ink-900">Người dùng</h2>
             <p className="mt-0.5 text-[12px] text-ink-400">
-              Đổi vai trò có hiệu lực ngay. Không thể hạ quyền quản trị viên cuối cùng.
+              Đổi vai trò có hiệu lực ngay; mở khoá đăng nhập, vô hiệu hoá tài khoản
+              và đặt lại mật khẩu (kèm thu hồi phiên). Không thể hạ quyền quản trị
+              viên cuối cùng.
             </p>
           </div>
           <Badge tone="neutral">{users.length} tài khoản</Badge>
         </div>
 
         <div className="scrollbar-thin overflow-x-auto">
-          <table className="w-full min-w-[680px] text-left">
+          <table className="w-full min-w-[880px] text-left">
             <thead>
               <tr>
                 <th className="table-head">Thành viên</th>
                 <th className="table-head">Ngày tham gia</th>
                 <th className="table-head">Vai trò</th>
-                <th className="table-head text-right">Cập nhật</th>
+                <th className="table-head">Bảo mật tài khoản</th>
               </tr>
             </thead>
             <tbody>
@@ -246,8 +256,17 @@ export default async function AdminPage() {
                       isSelf={member.id === session.user.id}
                     />
                   </td>
-                  <td className="px-5 py-3 text-right">
-                    <span className="text-[11px] text-ink-300">#{member.id.slice(0, 6)}</span>
+                  <td className="px-5 py-3">
+                    <div className="mb-1.5 flex flex-wrap gap-1.5">
+                      {member.disabledAt ? <Badge tone="red">Đã vô hiệu hoá</Badge> : null}
+                      {lockedEmails.has(member.email) ? <Badge tone="amber">Đang bị khoá đăng nhập</Badge> : null}
+                    </div>
+                    <UserSecurityActions
+                      userId={member.id}
+                      disabled={Boolean(member.disabledAt)}
+                      locked={lockedEmails.has(member.email)}
+                      isSelf={member.id === session.user.id}
+                    />
                   </td>
                 </tr>
               ))}

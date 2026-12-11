@@ -82,6 +82,15 @@ export function canEditProjectDrawing(
   return false;
 }
 
+/** Chỉ chủ dự án hoặc admin được sửa thông tin/xoá dự án; viewer không được. */
+export function canModifyProject(
+  role: Role,
+  userId: string,
+  ownerId: string | null,
+): boolean {
+  return canEditProjectDrawing(role, userId, ownerId);
+}
+
 /** Chỉ admin được đổi vai trò của người khác; không ai tự đổi vai trò mình. */
 export function canChangeUserRole(
   actorRole: Role,

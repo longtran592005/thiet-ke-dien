@@ -135,15 +135,13 @@ cookie, **không** phải lớp bảo mật. Vai trò lạ luôn bị hạ về 
   có điều kiện, sau đó phát "vé đăng ký" dùng một lần cho email đó; hook tạo user
   của Better Auth từ chối nếu không có vé. Gọi thẳng `/api/auth/sign-up/email`
   cũng không bỏ qua được mã mời.
-- Sai mật khẩu **5 lần** → khoá tạm **15 phút**. Bộ đếm lưu trong bảng
-  `login_attempts` nên dùng chung giữa các instance serverless.
-- **Hạn chế đã biết (Giai đoạn 1):** khoá đăng nhập hiện tính **theo email**; địa chỉ
-  IP chỉ được ghi lại để đối soát, chưa tham gia quyết định khoá. Kẻ tấn công biết
-  email nạn nhân có thể cố tình nhập sai 5 lần để khoá tài khoản đó 15 phút
-  (từ chối dịch vụ mức tài khoản). Cần siết ở Giai đoạn 1.1 (ví dụ khoá theo
-  email + IP, hoặc CAPTCHA/delay tăng dần) trước khi mở cho nhiều người dùng.
-- Quản trị viên đổi được **vai trò** người dùng; **khoá tài khoản** và **đặt lại mật
-  khẩu** từ trang quản trị **chưa có** ở Giai đoạn 1 (đề xuất Giai đoạn 1.1).
+- Sai mật khẩu **5 lần từ cùng một IP** theo một email → khoá cặp (email, IP) **15
+  phút**; tổng theo email bị **làm chậm dần** (30s → 60s → 120s…, trần 15 phút);
+  một IP sai **20 lần** trên nhiều email → chặn IP. Bộ đếm lưu trong bảng
+  `login_attempts` (khoá theo email + IP) nên dùng chung giữa các instance.
+- Quản trị viên đổi vai trò, **mở khoá đăng nhập**, **vô hiệu hoá/kích hoạt lại
+  tài khoản** (thu hồi mọi phiên) và **đặt lại mật khẩu** (thu hồi mọi phiên)
+  ngay tại trang Quản trị.
 - Better Auth có rate limit riêng, lưu trong bảng `rate_limit`.
 - Mật khẩu do Better Auth băm (scrypt); ứng dụng không lưu mật khẩu thô.
 - Không dùng cấu hình cứng cho secret; mọi secret chỉ nằm trong biến môi trường.
