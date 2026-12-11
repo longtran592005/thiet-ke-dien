@@ -173,6 +173,7 @@ export default async function ProjectDetailPage({
         <FloorplanEditor
           key={activeFloor.id}
           projectId={project.id}
+          projectName={project.name}
           floorId={activeFloor.id}
           floorName={activeFloor.name}
           initialData={activeFloorData}

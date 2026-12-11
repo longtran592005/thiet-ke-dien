@@ -5,6 +5,7 @@ import {
   Cable,
   Copy,
   DoorOpen,
+  Download,
   Hand,
   Magnet,
   Maximize,
@@ -39,6 +40,7 @@ import {
   type Phase,
   type Point,
 } from "@/lib/floorplan/model";
+import { generateDxf, slugifyDxfFileName } from "@/lib/floorplan/dxf";
 import { useEditorStore, type EditorTool } from "@/lib/floorplan/store";
 
 const editorStore = useEditorStore.getState;
@@ -63,6 +65,7 @@ type ViewState = { scale: number; tx: number; ty: number };
 
 type EditorProps = {
   projectId: string;
+  projectName?: string;
   floorId: string;
   floorName: string;
   initialData: FloorData;
@@ -80,6 +83,7 @@ const PHASE_COLORS: Record<string, string> = {
 
 export function FloorplanEditor({
   projectId,
+  projectName,
   floorId,
   floorName,
   initialData,
@@ -633,6 +637,26 @@ export function FloorplanEditor({
             Thử lưu lại
           </button>
         ) : null}
+        <button
+          type="button"
+          onClick={() => {
+            const dxf = generateDxf(
+              { elements: editorStore().elements },
+              { projectName, floorName },
+            );
+            const blob = new Blob([dxf], { type: "application/dxf" });
+            const url = URL.createObjectURL(blob);
+            const anchor = document.createElement("a");
+            anchor.href = url;
+            anchor.download = slugifyDxfFileName(`${projectName ?? "du-an"}-${floorName}`);
+            anchor.click();
+            URL.revokeObjectURL(url);
+          }}
+          className={buttonClass({ variant: "secondary", size: "sm" })}
+        >
+          <Download className="h-3.5 w-3.5" aria-hidden="true" />
+          Xuất DXF
+        </button>
       </div>
 
       {!canEdit ? (
