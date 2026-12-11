@@ -1,9 +1,10 @@
 "use client";
 
-import { useMemo } from "react";
-import { FileSpreadsheet, TriangleAlert } from "lucide-react";
+import { useMemo, useState } from "react";
+import { FileSpreadsheet, ListChecks, TriangleAlert, WandSparkles } from "lucide-react";
 import { buttonClass } from "@/components/ui/button";
-import { buildBom, bomTotalVnd } from "@/lib/floorplan/bom";
+import { autoLayoutCircuits, validateFloorData } from "@/lib/floorplan/autolayout";
+import { buildBom, bomTotalVnd, parsePriceCsv, type BomPriceOverrides } from "@/lib/floorplan/bom";
 import {
   calculateCircuits,
   calculatePanels,
@@ -15,21 +16,30 @@ import { useEditorStore } from "@/lib/floorplan/store";
 import { buildBomXlsx } from "@/lib/floorplan/xlsx";
 import { formatNumber } from "@/lib/format-number";
 
-export function ElectricalPanel() {
+export function ElectricalPanel({ canEdit = false }: { canEdit?: boolean }) {
   const elements = useEditorStore((s) => s.elements);
+  const [priceOverrides, setPriceOverrides] = useState<BomPriceOverrides>(() => {
+    try {
+      const raw = localStorage.getItem("tkd-price-overrides");
+      return raw ? (JSON.parse(raw) as BomPriceOverrides) : {};
+    } catch {
+      return {};
+    }
+  });
 
-  const { calculations, panels, balance, bomRows, totalVnd } = useMemo(() => {
+  const { calculations, panels, balance, bomRows, totalVnd, issues } = useMemo(() => {
     const calculations = calculateCircuits({ elements });
     const panels = calculatePanels({ elements }, calculations);
-    const bomRows = buildBom({ elements }, calculations, panels);
+    const bomRows = buildBom({ elements }, calculations, panels, priceOverrides);
     return {
       calculations,
       panels,
       balance: phaseBalance(calculations),
       bomRows,
       totalVnd: bomTotalVnd(bomRows),
+      issues: validateFloorData({ elements }),
     };
-  }, [elements]);
+  }, [elements, priceOverrides]);
 
   const warnings = [
     ...calculations.flatMap((calc) =>
@@ -64,14 +74,73 @@ export function ElectricalPanel() {
             <code className="mx-1 font-mono">src/config/electrical.ts</code>.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={downloadExcel}
-          className={buttonClass({ variant: "secondary", size: "sm" })}
-        >
-          <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
-          Xuất Excel vật tư
-        </button>
+        <div className="flex flex-wrap gap-2">
+          {canEdit ? (
+            <button
+              type="button"
+              onClick={() => {
+                const store = useEditorStore.getState();
+                const previous = structuredClone(store.elements);
+                const next = autoLayoutCircuits({ elements: store.elements });
+                store.pushHistory(previous);
+                store.replaceElements(next.elements);
+              }}
+              className={buttonClass({ variant: "dark", size: "sm" })}
+            >
+              <WandSparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              Tự chia lộ &amp; đi dây
+            </button>
+          ) : null}
+          <button
+            type="button"
+            onClick={downloadExcel}
+            className={buttonClass({ variant: "secondary", size: "sm" })}
+          >
+            <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
+            Xuất Excel vật tư
+          </button>
+          {canEdit ? (
+            <>
+              <label className={buttonClass({ variant: "ghost", size: "sm" })}>
+                Nhập bảng giá CSV
+                <input
+                  type="file"
+                  accept=".csv,text/csv"
+                  className="hidden"
+                  onChange={async (event) => {
+                    const file = event.target.files?.[0];
+                    event.target.value = "";
+                    if (!file) return;
+                    const text = await file.text();
+                    const parsed = parsePriceCsv(text);
+                    setPriceOverrides(parsed);
+                    try {
+                      localStorage.setItem("tkd-price-overrides", JSON.stringify(parsed));
+                    } catch {
+                      // bỏ qua lưu cục bộ
+                    }
+                  }}
+                />
+              </label>
+              {Object.keys(priceOverrides).length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPriceOverrides({});
+                    try {
+                      localStorage.removeItem("tkd-price-overrides");
+                    } catch {
+                      // bỏ qua
+                    }
+                  }}
+                  className={buttonClass({ variant: "ghost", size: "sm" })}
+                >
+                  Xoá bảng giá riêng
+                </button>
+              ) : null}
+            </>
+          ) : null}
+        </div>
       </div>
 
       <div className="flex items-start gap-2.5 border-b border-signal-400/25 bg-[#fdf6e7] px-5 py-3 text-[12px] leading-relaxed text-[#7a5410]">
@@ -188,6 +257,42 @@ export function ElectricalPanel() {
               ))}
             </div>
           ) : null}
+
+          <div className="border-b border-ink-900/8 px-5 py-4">
+            <p className="eyebrow mb-2 flex items-center gap-1.5">
+              <ListChecks className="h-3.5 w-3.5" aria-hidden="true" />
+              Kiểm tra lỗi ({issues.length})
+            </p>
+            {issues.length === 0 ? (
+              <p className="text-[12.5px] text-[#1d6b4a]">
+                Không phát hiện lỗi cấu trúc/bảo vệ theo các quy tắc hiện tại.
+              </p>
+            ) : (
+              <ul className="space-y-1.5">
+                {issues.map((issue, index) => (
+                  <li key={`${issue.message}-${index}`}>
+                    <button
+                      type="button"
+                      disabled={!issue.elementId}
+                      onClick={() =>
+                        issue.elementId &&
+                        useEditorStore.getState().setSelectedIds([issue.elementId])
+                      }
+                      className={
+                        issue.level === "error"
+                          ? "w-full rounded-lg border border-danger-500/25 bg-danger-100/60 px-3 py-2 text-left text-[12px] font-medium text-[#8f2b2b] disabled:cursor-default"
+                          : "w-full rounded-lg border border-signal-400/30 bg-[#fdf6e7] px-3 py-2 text-left text-[12px] font-medium text-[#7a5410] disabled:cursor-default"
+                      }
+                    >
+                      {issue.level === "error" ? "Lỗi: " : "Cảnh báo: "}
+                      {issue.message}
+                      {issue.elementId ? " (bấm để chọn đối tượng)" : ""}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
 
           {warnings.length > 0 ? (
             <ul className="space-y-1 border-b border-ink-900/8 bg-danger-100/50 px-5 py-3 text-[12px] text-[#8f2b2b]">

@@ -1,7 +1,9 @@
 "use client";
 
 import { ELECTRICAL_CONFIG } from "@/config/electrical";
+import { suggestLightPositions, targetLuxForRoom } from "@/lib/floorplan/autolayout";
 import {
+  createElementId,
   deviceCatalogItem,
   polylineLength,
   roomAreaM2,
@@ -496,6 +498,65 @@ export function ElementProperties({
         <p className="text-[12px] text-ink-400">
           Diện tích theo kích thước hình chữ nhật. Đổi rộng/sâu chỉ đổi nhãn phòng —
           kéo thả để di chuyển nhãn.
+        </p>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => {
+            const store = editorStore();
+            const devices = store.elements.filter(
+              (el): el is Extract<FloorElement, { kind: "device" }> => el.kind === "device",
+            );
+            const positions = suggestLightPositions(element, devices);
+            if (positions.length === 0) return;
+            const panels = devices.filter((d) => d.deviceType === "panel");
+            const mainPanel = panels.find((p) => !p.parentPanelId) ?? panels[0];
+            const circuitName = `Lộ chiếu sáng — ${element.name || "Phòng"}`;
+            let circuit = store.elements.find(
+              (el): el is CircuitElement => el.kind === "circuit" && el.name === circuitName,
+            );
+            const newElements: FloorElement[] = [];
+            if (!circuit) {
+              circuit = {
+                id: createElementId(),
+                kind: "circuit",
+                name: circuitName,
+                panelId: mainPanel ? mainPanel.id : null,
+                phase: "A",
+                breakerRatingA: null,
+                hasRcd: false,
+              };
+              newElements.push(circuit);
+            }
+            const lamp = deviceCatalogItem("light-ceiling");
+            const circuitId = circuit.id;
+            for (const position of positions) {
+              newElements.push({
+                id: createElementId(),
+                kind: "device",
+                deviceType: "light-ceiling",
+                x: position.x,
+                y: position.y,
+                w: lamp.w,
+                h: lamp.h,
+                rotation: 0,
+                label: `Đèn ${element.name || "phòng"}`,
+                powerW: lamp.powerW,
+                voltageV: lamp.voltageV,
+                powerFactor: lamp.powerFactor,
+                mountingHeightMm: lamp.mountingHeightMm,
+                circuitId,
+              });
+            }
+            store.addElements(newElements);
+          }}
+          className="rounded-xl bg-ink-900 px-3 py-2 text-[12px] font-semibold text-white disabled:opacity-40"
+        >
+          Gợi ý bố trí đèn ({targetLuxForRoom(element.name)} lux)
+        </button>
+        <p className="text-[11px] leading-relaxed text-ink-400">
+          Thêm đèn trần theo diện tích phòng và độ rọi mục tiêu trong cấu hình —
+          sửa/xoá tự do sau khi thêm.
         </p>
       </div>
     );

@@ -56,6 +56,9 @@ import {
   type Point,
 } from "@/lib/floorplan/model";
 import { generateDxf, slugifyDxfFileName } from "@/lib/floorplan/dxf";
+import { buildBom, bomTotalVnd } from "@/lib/floorplan/bom";
+import { calculateCircuits, calculatePanels } from "@/lib/floorplan/electrical";
+import { buildDossierHtml } from "@/lib/floorplan/pdf-dossier";
 import { parseDxfToFloorData } from "@/lib/floorplan/import-dxf";
 import { useEditorStore, type EditorTool } from "@/lib/floorplan/store";
 import { ElementProperties } from "./element-properties";
@@ -939,14 +942,30 @@ export function FloorplanEditor({
     }
   }
 
-  function exportPdf() {
+  function getPlanSvgHtml(): string | null {
     const svg = svgRef.current;
-    if (!svg) return;
+    if (!svg) return null;
     const clone = svg.cloneNode(true) as SVGSVGElement;
     clone.setAttribute("width", "1100");
     clone.setAttribute("height", "760");
     clone.removeAttribute("class");
-    const svgHtml = new XMLSerializer().serializeToString(clone);
+    return new XMLSerializer().serializeToString(clone);
+  }
+
+  function openPrintHtml(html: string) {
+    const win = window.open("", "_blank");
+    if (!win) {
+      setImportMsg("Trình duyệt đang chặn cửa sổ xuất PDF. Hãy cho phép popup rồi bấm lại.");
+      return;
+    }
+    win.document.open();
+    win.document.write(html);
+    win.document.close();
+  }
+
+  function exportPdf() {
+    const svgHtml = getPlanSvgHtml();
+    if (!svgHtml) return;
     const stamp = new Date().toLocaleString("vi-VN");
     const circuitRows = editorStore()
       .elements.filter((el) => el.kind === "wire")
@@ -971,14 +990,29 @@ export function FloorplanEditor({
       `<p class="warn">Bản vẽ và tính toán đi kèm là sơ bộ — cần kỹ sư xác nhận trước khi thi công.</p>` +
       `<script>window.onload=function(){setTimeout(function(){window.print()},300)}<\/script>` +
       `</body></html>`;
-    const win = window.open("", "_blank");
-    if (!win) {
-      setImportMsg("Trình duyệt đang chặn cửa sổ xuất PDF. Hãy cho phép popup rồi bấm lại.");
-      return;
-    }
-    win.document.open();
-    win.document.write(html);
-    win.document.close();
+    openPrintHtml(html);
+  }
+
+  function exportDossierPdf() {
+    const svgHtml = getPlanSvgHtml();
+    if (!svgHtml) return;
+    const data = { elements: editorStore().elements };
+    const calculations = calculateCircuits(data);
+    const panels = calculatePanels(data, calculations);
+    const bomRows = buildBom(data, calculations, panels);
+    const html = buildDossierHtml({
+      projectName: projectName ?? "Dự án",
+      floorName,
+      userEmail,
+      stamp: new Date().toLocaleString("vi-VN"),
+      floorVersion: serverVersion,
+      planSvgHtml: svgHtml,
+      panels,
+      calculations,
+      bomRows,
+      totalVnd: bomTotalVnd(bomRows),
+    });
+    openPrintHtml(html);
   }
 
   const selected = elements.filter((el) => selectedIds.includes(el.id));
@@ -1116,6 +1150,14 @@ export function FloorplanEditor({
         >
           <FileText className="h-3.5 w-3.5" aria-hidden="true" />
           Xuất PDF
+        </button>
+        <button
+          type="button"
+          onClick={() => exportDossierPdf()}
+          className={buttonClass({ variant: "secondary", size: "sm" })}
+        >
+          <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+          Hồ sơ PDF
         </button>
         {canEdit ? (
           <>

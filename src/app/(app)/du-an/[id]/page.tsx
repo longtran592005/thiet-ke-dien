@@ -194,7 +194,7 @@ export default async function ProjectDetailPage({
             initialVersion={activeFloor.version}
             canEdit={canEditDrawing}
           />
-          <ElectricalPanel />
+          <ElectricalPanel canEdit={canEditDrawing} />
         </>
       ) : (
         <section className="card px-6 py-12 text-center">

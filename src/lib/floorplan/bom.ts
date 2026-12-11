@@ -17,10 +17,20 @@ export type BomRow = {
   note: string;
 };
 
+export type BomPriceOverrides = {
+  device?: Record<string, number>;
+  cable?: Record<number, number>;
+  breakerPerRating?: number;
+  rcdPerRating?: number;
+  doorPerUnit?: number;
+  windowPerUnit?: number;
+};
+
 export function buildBom(
   data: FloorData,
   calculations: CircuitCalculation[],
   panels: PanelCalculation[] = [],
+  overrides: BomPriceOverrides = {},
 ): BomRow[] {
   const rows: BomRow[] = [];
   const devices = data.elements.filter((el) => el.kind === "device");
@@ -31,7 +41,7 @@ export function buildBom(
   }
   for (const [type, quantity] of [...byType.entries()].sort()) {
     const item = deviceCatalogItem(type as never);
-    const unitPrice = CFG.unitPricesVnd.device[type] ?? 0;
+    const unitPrice = overrides.device?.[type] ?? CFG.unitPricesVnd.device[type] ?? 0;
     rows.push({
       item: `Thiết bị: ${item.label}`,
       unit: "cái",
@@ -53,7 +63,7 @@ export function buildBom(
   }
   for (const [size, lengthM] of [...cableLengthBySize.entries()].sort((a, b) => a[0] - b[0])) {
     const quantity = Math.ceil(lengthM);
-    const unitPrice = CFG.unitPricesVnd.cablePerMeter[size] ?? 0;
+    const unitPrice = overrides.cable?.[size] ?? CFG.unitPricesVnd.cablePerMeter[size] ?? 0;
     rows.push({
       item: `Dây điện đồng ${size} mm²`,
       unit: "m",
@@ -75,8 +85,8 @@ export function buildBom(
       item: `Aptomat nhánh ${rating} A`,
       unit: "cái",
       quantity,
-      unitPriceVnd: CFG.unitPricesVnd.breakerPerRating,
-      amountVnd: quantity * CFG.unitPricesVnd.breakerPerRating,
+      unitPriceVnd: overrides.breakerPerRating ?? CFG.unitPricesVnd.breakerPerRating,
+      amountVnd: quantity * (overrides.breakerPerRating ?? CFG.unitPricesVnd.breakerPerRating),
       note: "Số lượng theo số lộ chọn được aptomat trong bảng sơ bộ.",
     });
   }
@@ -92,8 +102,8 @@ export function buildBom(
       item: `RCD ${rating} A`,
       unit: "cái",
       quantity,
-      unitPriceVnd: CFG.unitPricesVnd.rcdPerRating,
-      amountVnd: quantity * CFG.unitPricesVnd.rcdPerRating,
+      unitPriceVnd: overrides.rcdPerRating ?? CFG.unitPricesVnd.rcdPerRating,
+      amountVnd: quantity * (overrides.rcdPerRating ?? CFG.unitPricesVnd.rcdPerRating),
       note: "Cho các lộ bật bảo vệ dòng rò trong thuộc tính lộ.",
     });
   }
@@ -104,8 +114,8 @@ export function buildBom(
         item: `Aptomat tổng cho ${panel.panelName} ${panel.mainBreakerA} A`,
         unit: "cái",
         quantity: 1,
-        unitPriceVnd: CFG.unitPricesVnd.breakerPerRating,
-        amountVnd: CFG.unitPricesVnd.breakerPerRating,
+        unitPriceVnd: overrides.breakerPerRating ?? CFG.unitPricesVnd.breakerPerRating,
+        amountVnd: overrides.breakerPerRating ?? CFG.unitPricesVnd.breakerPerRating,
         note: "Theo tổng dòng của tủ sau hệ số đồng thời.",
       });
     }
@@ -118,8 +128,8 @@ export function buildBom(
       item: "Cửa đi (đã đặt trên mặt bằng)",
       unit: "bộ",
       quantity: doorCount,
-      unitPriceVnd: CFG.unitPricesVnd.doorPerUnit,
-      amountVnd: doorCount * CFG.unitPricesVnd.doorPerUnit,
+      unitPriceVnd: overrides.doorPerUnit ?? CFG.unitPricesVnd.doorPerUnit,
+      amountVnd: doorCount * (overrides.doorPerUnit ?? CFG.unitPricesVnd.doorPerUnit),
       note: "Đơn giá tham khảo — chủng loại cửa chưa khai báo.",
     });
   }
@@ -128,8 +138,8 @@ export function buildBom(
       item: "Cửa sổ (đã đặt trên mặt bằng)",
       unit: "bộ",
       quantity: windowCount,
-      unitPriceVnd: CFG.unitPricesVnd.windowPerUnit,
-      amountVnd: windowCount * CFG.unitPricesVnd.windowPerUnit,
+      unitPriceVnd: overrides.windowPerUnit ?? CFG.unitPricesVnd.windowPerUnit,
+      amountVnd: windowCount * (overrides.windowPerUnit ?? CFG.unitPricesVnd.windowPerUnit),
       note: "Đơn giá tham khảo — chủng loại cửa chưa khai báo.",
     });
   }
@@ -154,4 +164,33 @@ export function buildBom(
 
 export function bomTotalVnd(rows: BomRow[]): number {
   return rows.reduce((sum, row) => sum + row.amountVnd, 0);
+}
+
+/** Đọc bảng giá CSV tự nhập: mỗi dòng `key;giá` (hoặc dấu phẩy). Key: device:<type>, cable:<mm2>, breaker, rcd, door, window. */
+export function parsePriceCsv(text: string): BomPriceOverrides {
+  const overrides: BomPriceOverrides = {};
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const parts = line.split(/[;,]/).map((p) => p.trim());
+    if (parts.length < 2) continue;
+    const key = parts[0].toLowerCase();
+    const price = Number(parts[1].replace(/[^\d]/g, ""));
+    if (!Number.isFinite(price) || price < 0) continue;
+    if (key.startsWith("device:")) {
+      (overrides.device ??= {})[key.slice("device:".length)] = price;
+    } else if (key.startsWith("cable:")) {
+      const size = Number(key.slice("cable:".length));
+      if (Number.isFinite(size)) (overrides.cable ??= {})[size] = price;
+    } else if (key === "breaker") {
+      overrides.breakerPerRating = price;
+    } else if (key === "rcd") {
+      overrides.rcdPerRating = price;
+    } else if (key === "door") {
+      overrides.doorPerUnit = price;
+    } else if (key === "window") {
+      overrides.windowPerUnit = price;
+    }
+  }
+  return overrides;
 }
