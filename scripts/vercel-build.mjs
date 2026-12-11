@@ -87,22 +87,48 @@ function prepareDatabaseUrl() {
   }
 
   const isLocal = ["localhost", "127.0.0.1", "::1"].includes(url.hostname);
-  if (!isLocal) {
-    if (!url.searchParams.has("sslmode")) {
-      url.searchParams.set("sslmode", "require");
-      console.log("[build] Đã bổ sung sslmode=require cho kết nối Neon từ xa.");
-    }
-    if (url.searchParams.has("channel_binding")) {
-      url.searchParams.delete("channel_binding");
-      console.log("[build] Đã loại bỏ channel_binding không tương thích với driver.");
-    }
-    process.env.DATABASE_URL_UNPOOLED = url.toString();
-    console.log(
-      `[build] Đích migration: host=${url.hostname} ` +
-        `sslmode=${url.searchParams.get("sslmode") ?? "(không có)"} ` +
-        `pooled=${url.hostname.includes("-pooler")}`,
+
+  if (isLocal) {
+    console.error(
+      `[build] DATABASE_URL_UNPOOLED đang trỏ về máy local (${url.hostname}) — ` +
+        "đây là giá trị từ .env.local trên máy phát triển được import sang Vercel. " +
+        "Thay bằng chuỗi Direct connection của Neon ở đúng phạm vi môi trường " +
+        "rồi Redeploy. Dừng build.",
     );
+    process.exit(1);
   }
+
+  const runtimeRaw = process.env.DATABASE_URL;
+  if (runtimeRaw) {
+    try {
+      const runtimeHost = new URL(runtimeRaw).hostname;
+      if (["localhost", "127.0.0.1", "::1"].includes(runtimeHost)) {
+        console.error(
+          "[build] DATABASE_URL cũng đang trỏ về máy local — thay cả hai chuỗi " +
+            "DATABASE_URL (Pooled) và DATABASE_URL_UNPOOLED (Direct) bằng giá trị " +
+            "Neon của môi trường này rồi Redeploy. Dừng build.",
+        );
+        process.exit(1);
+      }
+    } catch {
+      // DATABASE_URL sai định dạng sẽ lộ ở bước seed/runtime; migration dùng UNPOOLED.
+    }
+  }
+
+  if (!url.searchParams.has("sslmode")) {
+    url.searchParams.set("sslmode", "require");
+    console.log("[build] Đã bổ sung sslmode=require cho kết nối Neon từ xa.");
+  }
+  if (url.searchParams.has("channel_binding")) {
+    url.searchParams.delete("channel_binding");
+    console.log("[build] Đã loại bỏ channel_binding không tương thích với driver.");
+  }
+  process.env.DATABASE_URL_UNPOOLED = url.toString();
+  console.log(
+    `[build] Đích migration: host=${url.hostname} ` +
+      `sslmode=${url.searchParams.get("sslmode") ?? "(không có)"} ` +
+      `pooled=${url.hostname.includes("-pooler")}`,
+  );
 }
 
 const vercelEnv = process.env.VERCEL_ENV ?? "";
