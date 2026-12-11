@@ -81,6 +81,11 @@ describe("hình học mặt bằng", () => {
         h: 120,
         rotation: 0,
         label: "Ổ cắm",
+        powerW: 1000,
+        voltageV: 220,
+        powerFactor: 0.85,
+        mountingHeightMm: 300,
+        circuitId: null,
       },
       45,
     );

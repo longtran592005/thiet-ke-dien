@@ -1,5 +1,6 @@
 import {
   createElementId,
+  deviceCatalogItem,
   type DeviceType,
   type FloorData,
   type Point,
@@ -175,6 +176,11 @@ export function parseDxfToFloorData(text: string): DxfImportResult {
         h: Math.round(radius * 2),
         rotation: 0,
         label: "Đèn trần (nhập từ DXF)",
+        powerW: deviceCatalogItem("light-ceiling").powerW,
+        voltageV: deviceCatalogItem("light-ceiling").voltageV,
+        powerFactor: deviceCatalogItem("light-ceiling").powerFactor,
+        mountingHeightMm: deviceCatalogItem("light-ceiling").mountingHeightMm,
+        circuitId: null,
       });
     } else if (entity.type === "INSERT") {
       const blockName = groupValue(entity.pairs, 2) ?? "";
@@ -193,6 +199,11 @@ export function parseDxfToFloorData(text: string): DxfImportResult {
         h: 200,
         rotation: groupNumber(entity.pairs, 50) ?? 0,
         label: blockName || "Thiết bị (nhập từ DXF)",
+        powerW: deviceCatalogItem(deviceType).powerW,
+        voltageV: deviceCatalogItem(deviceType).voltageV,
+        powerFactor: deviceCatalogItem(deviceType).powerFactor,
+        mountingHeightMm: deviceCatalogItem(deviceType).mountingHeightMm,
+        circuitId: null,
       });
     } else {
       skipped += 1;

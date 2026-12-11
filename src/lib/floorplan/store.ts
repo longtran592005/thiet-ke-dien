@@ -4,7 +4,7 @@ import { create } from "zustand";
 import {
   duplicateElements,
   rotateElement,
-  translateElement,
+  translateElementsWithAttachments,
   type FloorElement,
 } from "./model";
 
@@ -94,7 +94,7 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
     set(
       withHistory(
         state,
-        state.elements.map((el) => (ids.includes(el.id) ? translateElement(el, dx, dy) : el)),
+        translateElementsWithAttachments(state.elements, ids, dx, dy),
       ),
     );
   },
