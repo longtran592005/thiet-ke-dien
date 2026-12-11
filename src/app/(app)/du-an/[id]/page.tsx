@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { asc, eq } from "drizzle-orm";
 import { ArrowLeft, CircleDot, Clock3, Info, Layers, Lock, UserRound } from "lucide-react";
 import { CreateFloorForm } from "@/components/editor/create-floor-form";
+import { ElectricalPanel } from "@/components/editor/electrical-panel";
 import { FloorplanEditor } from "@/components/editor/floorplan-editor";
 import { DeleteProjectButton } from "@/components/projects/delete-project-button";
 import { RenameProjectForm } from "@/components/projects/rename-project-form";
@@ -170,16 +171,19 @@ export default async function ProjectDetailPage({
       </section>
 
       {activeFloor ? (
-        <FloorplanEditor
-          key={activeFloor.id}
-          projectId={project.id}
-          projectName={project.name}
-          floorId={activeFloor.id}
-          floorName={activeFloor.name}
-          initialData={activeFloorData}
-          initialVersion={activeFloor.version}
-          canEdit={canEditDrawing}
-        />
+        <>
+          <FloorplanEditor
+            key={activeFloor.id}
+            projectId={project.id}
+            projectName={project.name}
+            floorId={activeFloor.id}
+            floorName={activeFloor.name}
+            initialData={activeFloorData}
+            initialVersion={activeFloor.version}
+            canEdit={canEditDrawing}
+          />
+          <ElectricalPanel />
+        </>
       ) : (
         <section className="card px-6 py-12 text-center">
           <p className="text-[15px] font-bold text-ink-900">Chưa có bản vẽ để hiển thị</p>
