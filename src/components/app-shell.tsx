@@ -15,7 +15,7 @@ import { Brand } from "@/components/brand";
 import { RoleBadge } from "@/components/ui/badge";
 import { cn } from "@/lib/cn";
 import { initials } from "@/lib/format";
-import { parseRole, ROLE_LABELS, type Role } from "@/lib/rbac";
+import { parseRole, type Role } from "@/lib/rbac";
 
 type NavItem = {
   href: string;
@@ -145,7 +145,7 @@ export function AppShell({
             </div>
             <div className="mt-2.5 flex items-center justify-between border-t border-white/8 pt-2.5">
               <RoleBadge role={role} className="border-white/10 bg-white/5 text-ink-300" />
-              <span className="text-[10px] text-ink-400/70">{ROLE_LABELS[role]}</span>
+              <span className="text-[10px] text-ink-400/70">Đã đăng nhập</span>
             </div>
           </div>
         </div>
