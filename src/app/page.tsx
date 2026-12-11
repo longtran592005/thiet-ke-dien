@@ -1,7 +1,7 @@
-export default function Home() {
-  return (
-    <main>
-      <div>Hello world!</div>
-    </main>
-  );
+import { redirect } from "next/navigation";
+import { getSession } from "@/lib/session";
+
+export default async function HomePage() {
+  const session = await getSession();
+  redirect(session ? "/du-an" : "/dang-nhap");
 }
