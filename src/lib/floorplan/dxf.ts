@@ -231,6 +231,17 @@ export function generateDxf(data: FloorData, meta: DxfMeta = {}): string {
         );
         out.push(...line("CUA_SO", a, b));
       }
+    } else if (element.kind === "image") {
+      const corners = [
+        { x: element.x - element.w / 2, y: element.y - element.h / 2 },
+        { x: element.x + element.w / 2, y: element.y - element.h / 2 },
+        { x: element.x + element.w / 2, y: element.y + element.h / 2 },
+        { x: element.x - element.w / 2, y: element.y + element.h / 2 },
+      ];
+      for (let i = 0; i < 4; i += 1) {
+        out.push(...line("GHI_CHU", corners[i], corners[(i + 1) % 4]));
+      }
+      out.push(...text("GHI_CHU", { x: element.x, y: element.y }, 180, element.name || "Anh nen"));
     } else if (element.kind === "device") {
       out.push(
         pair(0, "INSERT"),

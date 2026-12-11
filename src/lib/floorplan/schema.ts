@@ -58,6 +58,17 @@ export const floorDataSchema = z.object({
         }),
         z.object({
           id: z.string().min(1).max(64),
+          kind: z.literal("image"),
+          x: coordinate,
+          y: coordinate,
+          w: z.number().finite().min(10).max(1_000_000),
+          h: z.number().finite().min(10).max(1_000_000),
+          rotation: z.number().finite(),
+          src: z.string().min(1).max(3_000_000),
+          name: z.string().max(200).default(""),
+        }),
+        z.object({
+          id: z.string().min(1).max(64),
           kind: z.literal("wire"),
           points: pointsSchema,
           circuit: z.string().max(120).default(""),

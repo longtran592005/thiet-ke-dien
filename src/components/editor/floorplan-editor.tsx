@@ -6,6 +6,9 @@ import {
   Copy,
   DoorOpen,
   Download,
+  FileImage,
+  FileText,
+  FileUp,
   Hand,
   Magnet,
   Maximize,
@@ -34,16 +37,64 @@ import {
   polylineLength,
   snapPoint,
   translateElement,
+  withImageWidth,
   type DeviceType,
   type FloorData,
+  type ImageElement,
   type FloorElement,
   type Phase,
   type Point,
 } from "@/lib/floorplan/model";
 import { generateDxf, slugifyDxfFileName } from "@/lib/floorplan/dxf";
+import { parseDxfToFloorData } from "@/lib/floorplan/import-dxf";
 import { useEditorStore, type EditorTool } from "@/lib/floorplan/store";
 
 const editorStore = useEditorStore.getState;
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+/** Đọc file ảnh, thu nhỏ tối đa 1600px và trả về phần tử ảnh nền mặc định rộng 4000mm. */
+async function fileToImageElement(file: File, center: Point): Promise<ImageElement> {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    await new Promise<void>((resolve, reject) => {
+      img.onload = () => resolve();
+      img.onerror = () => reject(new Error("Không đọc được file ảnh."));
+      img.src = objectUrl;
+    });
+    const maxDim = 1600;
+    const scale = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Không xử lý được ảnh.");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const widthMm = 4000;
+    return {
+      id: createElementId(),
+      kind: "image",
+      x: center.x,
+      y: center.y,
+      w: widthMm,
+      h: Math.max(10, Math.round((widthMm * canvas.height) / Math.max(1, canvas.width))),
+      rotation: 0,
+      src: canvas.toDataURL("image/jpeg", 0.82),
+      name: file.name,
+    };
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
 
 function fitBoundsToView(
   bounds: { minX: number; minY: number; maxX: number; maxY: number },
@@ -66,6 +117,7 @@ type ViewState = { scale: number; tx: number; ty: number };
 type EditorProps = {
   projectId: string;
   projectName?: string;
+  userEmail?: string;
   floorId: string;
   floorName: string;
   initialData: FloorData;
@@ -84,6 +136,7 @@ const PHASE_COLORS: Record<string, string> = {
 export function FloorplanEditor({
   projectId,
   projectName,
+  userEmail,
   floorId,
   floorName,
   initialData,
@@ -124,6 +177,9 @@ export function FloorplanEditor({
     | { kind: "error"; message: string }
   >({ kind: "idle" });
   const [serverVersion, setServerVersion] = useState(initialVersion);
+  const [importMsg, setImportMsg] = useState<string | null>(null);
+  const dxfInputRef = useRef<HTMLInputElement | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
 
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -348,6 +404,8 @@ export function FloorplanEditor({
         if (Math.hypot(el.x - p.x, el.y - p.y) <= Math.max(el.w, el.h) * 0.75) return el.id;
       } else if (el.kind === "door" || el.kind === "window") {
         if (Math.hypot(el.x - p.x, el.y - p.y) <= el.width / 2 + 150) return el.id;
+      } else if (el.kind === "image") {
+        if (Math.hypot(el.x - p.x, el.y - p.y) <= Math.max(el.w, el.h) / 2) return el.id;
       }
     }
     for (let i = els.length - 1; i >= 0; i -= 1) {
@@ -562,6 +620,86 @@ export function FloorplanEditor({
     placeDevice(maybeSnap(toWorld(event.clientX, event.clientY)), type);
   };
 
+  async function handleDxfImport(file: File) {
+    if (!canEdit) return;
+    try {
+      const text = await file.text();
+      const result = parseDxfToFloorData(text);
+      if (result.data.elements.length === 0) {
+        setImportMsg("Không đọc được phần tử hình học nào từ file DXF này (chỉ hỗ trợ LINE/LWPOLYLINE/CIRCLE/INSERT).");
+        return;
+      }
+      editorStore().addElements(result.data.elements);
+      const skippedNote = result.stats.skippedEntities > 0 ? ` Bỏ qua ${result.stats.skippedEntities} thực thể khác.` : "";
+      setImportMsg(
+        `Đã nhập DXF: ${result.stats.walls} tường, ${result.stats.devices} thiết bị (đơn vị gốc: ${result.unit}${result.unitScaleToMm !== 1 ? `, quy đổi x${result.unitScaleToMm}` : ""}).${skippedNote} Hãy kiểm tra vị trí trước khi dùng.`,
+      );
+    } catch {
+      setImportMsg("Không đọc được file DXF. Kiểm tra lại file rồi thử lại.");
+    }
+  }
+
+  async function handleImageImport(file: File) {
+    if (!canEdit) return;
+    try {
+      const bounds = dataBounds({ elements: editorStore().elements });
+      const center = {
+        x: (bounds.minX + bounds.maxX) / 2,
+        y: (bounds.minY + bounds.maxY) / 2,
+      };
+      const image = await fileToImageElement(file, center);
+      editorStore().addElements([image]);
+      editorStore().setSelectedIds([image.id]);
+      setImportMsg(
+        "Đã nhập ảnh nền (mặc định rộng 4000mm). Nhập bề rộng thật của một đoạn chuẩn trên ảnh ở thuộc tính ảnh để hiệu chỉnh tỷ lệ.",
+      );
+    } catch {
+      setImportMsg("Không đọc được file ảnh. Thử ảnh JPG/PNG khác.");
+    }
+  }
+
+  function exportPdf() {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const clone = svg.cloneNode(true) as SVGSVGElement;
+    clone.setAttribute("width", "1100");
+    clone.setAttribute("height", "760");
+    clone.removeAttribute("class");
+    const svgHtml = new XMLSerializer().serializeToString(clone);
+    const stamp = new Date().toLocaleString("vi-VN");
+    const circuitRows = editorStore()
+      .elements.filter((el) => el.kind === "wire")
+      .map(
+        (wire) =>
+          `<tr><td>${escapeHtml(wire.circuit || "Chưa đặt tên")}</td><td>${escapeHtml(wire.phase || "1φ")}</td><td>${(polylineLength(wire.points) / 1000).toFixed(1)} m</td></tr>`,
+      )
+      .join("");
+    const html =
+      `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(floorName)}</title>` +
+      `<style>body{font-family:Arial,Helvetica,sans-serif;margin:24px;color:#11203a}` +
+      `table{border-collapse:collapse;margin-top:12px}td,th{border:1px solid #93a6c0;padding:5px 10px;font-size:13px}` +
+      `.warn{color:#b3261e;font-weight:bold}svg{background:#fbfcfe;border:1px solid #c3cede}</style></head><body>` +
+      `<h2>${escapeHtml(projectName ?? "Dự án")} — ${escapeHtml(floorName)}</h2>` +
+      svgHtml +
+      `<table><tr><td><b>Dự án</b></td><td>${escapeHtml(projectName ?? "—")}</td><td><b>Tầng</b></td><td>${escapeHtml(floorName)}</td></tr>` +
+      `<tr><td><b>Ngày xuất</b></td><td>${escapeHtml(stamp)}</td><td><b>Người xuất</b></td><td>${escapeHtml(userEmail ?? "—")}</td></tr>` +
+      `<tr><td><b>Đơn vị</b></td><td>mm</td><td><b>Phiên bản tầng</b></td><td>v${serverVersion}</td></tr></table>` +
+      (circuitRows
+        ? `<h3>Lộ dây</h3><table><tr><th>Lộ</th><th>Pha</th><th>Chiều dài</th></tr>${circuitRows}</table>`
+        : "") +
+      `<p class="warn">Bản vẽ và tính toán đi kèm là sơ bộ — cần kỹ sư xác nhận trước khi thi công.</p>` +
+      `<script>window.onload=function(){setTimeout(function(){window.print()},300)}<\/script>` +
+      `</body></html>`;
+    const win = window.open("", "_blank");
+    if (!win) {
+      setImportMsg("Trình duyệt đang chặn cửa sổ xuất PDF. Hãy cho phép popup rồi bấm lại.");
+      return;
+    }
+    win.document.open();
+    win.document.write(html);
+    win.document.close();
+  }
+
   const selected = elements.filter((el) => selectedIds.includes(el.id));
   const single = selected.length === 1 ? selected[0] : null;
   const wires = elements.filter((el) => el.kind === "wire");
@@ -657,7 +795,65 @@ export function FloorplanEditor({
           <Download className="h-3.5 w-3.5" aria-hidden="true" />
           Xuất DXF
         </button>
+        <button
+          type="button"
+          onClick={() => exportPdf()}
+          className={buttonClass({ variant: "secondary", size: "sm" })}
+        >
+          <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+          Xuất PDF
+        </button>
+        {canEdit ? (
+          <>
+            <button
+              type="button"
+              onClick={() => dxfInputRef.current?.click()}
+              className={buttonClass({ variant: "ghost", size: "sm" })}
+            >
+              <FileUp className="h-3.5 w-3.5" aria-hidden="true" />
+              Nhập DXF
+            </button>
+            <button
+              type="button"
+              onClick={() => imageInputRef.current?.click()}
+              className={buttonClass({ variant: "ghost", size: "sm" })}
+            >
+              <FileImage className="h-3.5 w-3.5" aria-hidden="true" />
+              Nhập ảnh
+            </button>
+            <input
+              ref={dxfInputRef}
+              data-testid="import-dxf-input"
+              type="file"
+              accept=".dxf"
+              className="hidden"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (file) void handleDxfImport(file);
+              }}
+            />
+            <input
+              ref={imageInputRef}
+              data-testid="import-image-input"
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (file) void handleImageImport(file);
+              }}
+            />
+          </>
+        ) : null}
       </div>
+
+      {importMsg ? (
+        <p className="border-b border-wire-400/25 bg-[#eaf6fb] px-4 py-2.5 text-[12px] leading-relaxed text-[#1b6079]">
+          {importMsg}
+        </p>
+      ) : null}
 
       {!canEdit ? (
         <p className="border-b border-ink-900/8 bg-paper px-4 py-2.5 text-[12px] text-ink-400">
@@ -840,14 +1036,26 @@ export function FloorplanEditor({
                       strokeWidth={line.major ? 18 : 10}
                     />
                   ))}
-                  {elements.map((el) => (
-                    <ElementShape
-                      key={el.id}
-                      element={el}
-                      selected={selectedIds.includes(el.id)}
-                      fontSize={fontSize}
-                    />
-                  ))}
+                  {elements
+                    .filter((el) => el.kind === "image")
+                    .map((el) => (
+                      <ElementShape
+                        key={el.id}
+                        element={el}
+                        selected={selectedIds.includes(el.id)}
+                        fontSize={fontSize}
+                      />
+                    ))}
+                  {elements
+                    .filter((el) => el.kind !== "image")
+                    .map((el) => (
+                      <ElementShape
+                        key={el.id}
+                        element={el}
+                        selected={selectedIds.includes(el.id)}
+                        fontSize={fontSize}
+                      />
+                    ))}
                   {pendingWall.length > 0 ? (
                     <g>
                       <polyline
@@ -1131,6 +1339,34 @@ function ElementShape({
     );
   }
 
+  if (element.kind === "image") {
+    return (
+      <g transform={`translate(${element.x} ${element.y}) rotate(${element.rotation})`}>
+        <image
+          href={element.src}
+          x={-element.w / 2}
+          y={-element.h / 2}
+          width={element.w}
+          height={element.h}
+          preserveAspectRatio="none"
+          opacity={0.92}
+        />
+        {selected ? (
+          <rect
+            x={-element.w / 2}
+            y={-element.h / 2}
+            width={element.w}
+            height={element.h}
+            fill="none"
+            stroke="#eda32b"
+            strokeWidth={70}
+            strokeDasharray="180 120"
+          />
+        ) : null}
+      </g>
+    );
+  }
+
   const item = deviceCatalogItem(element.deviceType);
   return (
     <g transform={`translate(${element.x} ${element.y}) rotate(${element.rotation})`}>
@@ -1306,6 +1542,37 @@ function ElementProperties({
             className="input"
           />
         </label>
+      </div>
+    );
+  }
+
+  if (element.kind === "image") {
+    return (
+      <div className="mt-2 space-y-3">
+        <p className="text-[13px] font-semibold text-ink-900">
+          Ảnh nền: <span className="font-normal text-ink-400">{element.name || "Không tên"}</span>
+        </p>
+        <label className="block">
+          <span className="label">Bề rộng thật của ảnh (mm)</span>
+          <input
+            key={element.id + element.w}
+            type="number"
+            min={100}
+            defaultValue={element.w}
+            disabled={disabled}
+            onBlur={(e) =>
+              apply([element.id], (el) =>
+                el.kind === "image" ? withImageWidth(el, Number(e.target.value)) : el,
+              )
+            }
+            className="input"
+          />
+        </label>
+        <p className="text-[12px] leading-relaxed text-ink-400">
+          Đo một đoạn chuẩn trên ảnh (ví dụ chiều dài phòng), nhập bề rộng thật
+          tương ứng của toàn ảnh — chiều cao tự co giãn theo tỷ lệ. Sau hiệu
+          chỉnh, vẽ tường đè lên ảnh để số hoá mặt bằng.
+        </p>
       </div>
     );
   }

@@ -176,6 +176,7 @@ export default async function ProjectDetailPage({
             key={activeFloor.id}
             projectId={project.id}
             projectName={project.name}
+            userEmail={session.user.email}
             floorId={activeFloor.id}
             floorName={activeFloor.name}
             initialData={activeFloorData}

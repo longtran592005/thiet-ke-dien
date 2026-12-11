@@ -69,7 +69,22 @@ export type WireElement = {
   loadW: number;
 };
 
-export type FloorElement = WallElement | DoorElement | WindowElement | DeviceElement | WireElement;
+export type ImageElement = {
+  id: string;
+  kind: "image";
+  /** Tâm ảnh (mm). */
+  x: number;
+  y: number;
+  /** Kích thước hiển thị trên mặt bằng (mm) — hiệu chỉnh bằng bề rộng thật. */
+  w: number;
+  h: number;
+  rotation: number;
+  /** Data URL (ảnh đã thu nhỏ phía client) hoặc URL ảnh. */
+  src: string;
+  name: string;
+};
+
+export type FloorElement = WallElement | DoorElement | WindowElement | DeviceElement | WireElement | ImageElement;
 
 export type FloorData = {
   elements: FloorElement[];
@@ -210,6 +225,9 @@ export function rotateElement(element: FloorElement, degrees: number): FloorElem
     const rotated = rotatePointAround({ x: element.x, y: element.y }, center, degrees);
     return { ...element, x: rotated.x, y: rotated.y, rotation: (element.rotation + degrees) % 360 };
   }
+  if (element.kind === "image") {
+    return { ...element, rotation: (element.rotation + degrees) % 360 };
+  }
   const rotated = rotatePointAround({ x: element.x, y: element.y }, center, degrees);
   return { ...element, x: rotated.x, y: rotated.y, angle: (element.angle + degrees) % 360 };
 }
@@ -237,6 +255,13 @@ export function duplicateElements(
   return copies;
 }
 
+/** Đổi bề rộng thật của ảnh nền và co giãn chiều cao theo đúng tỷ lệ ảnh. */
+export function withImageWidth(element: ImageElement, widthMm: number): ImageElement {
+  if (!Number.isFinite(widthMm) || widthMm <= 0 || element.w <= 0) return element;
+  const ratio = widthMm / element.w;
+  return { ...element, w: widthMm, h: Math.max(10, Math.round(element.h * ratio)) };
+}
+
 export function dataBounds(data: FloorData): { minX: number; minY: number; maxX: number; maxY: number } {
   let minX = 0;
   let minY = 0;
@@ -251,7 +276,7 @@ export function dataBounds(data: FloorData): { minX: number; minY: number; maxX:
         maxX = Math.max(maxX, p.x);
         maxY = Math.max(maxY, p.y);
       }
-    } else if (element.kind === "device") {
+    } else if (element.kind === "device" || element.kind === "image") {
       minX = Math.min(minX, element.x - element.w / 2);
       minY = Math.min(minY, element.y - element.h / 2);
       maxX = Math.max(maxX, element.x + element.w / 2);
