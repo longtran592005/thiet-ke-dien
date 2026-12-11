@@ -151,6 +151,54 @@ test("tạo dự án mẫu căn hộ và đi điện có sẵn", async ({ page }
     page.locator('[data-testid="floorplan-canvas"] text').filter({ hasText: "Phòng khách" }).first(),
   ).toBeVisible();
 
+  await page.getByRole("button", { name: /Tự chia lộ/ }).click();
+  await expect(page.getByText(/Kiểm tra lỗi/).first()).toBeVisible();
+
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Xóa dự án" }).click();
+  await page.waitForURL("**/du-an");
+});
+
+test("kịch bản căn hộ: thêm ổ cắm, gán lộ, nối dây, xuất DXF và Excel", async ({ page }) => {
+  const startedAt = Date.now();
+  await page.goto("/dang-nhap");
+  await page.getByRole("button", { name: "Đăng nhập admin demo" }).click();
+  await page.waitForURL("**/du-an");
+
+  await page.getByRole("button", { name: "Tạo dự án mẫu" }).first().click();
+  await page.getByRole("heading", { name: "Căn hộ 2 phòng ngủ (mẫu)" }).waitFor();
+  await page.getByTestId("floorplan-canvas").waitFor();
+  await page.waitForTimeout(700);
+
+  // Thêm ổ cắm phòng ngủ 1, gán vào lộ ổ cắm có sẵn.
+  await page.getByRole("button", { name: /Ổ cắm/ }).click();
+  await worldClick(page, 2000, 3500);
+  await page.getByLabel("Thuộc lộ").selectOption({ label: "Lộ ổ cắm" });
+
+  // Nối dây từ tủ tổng tới ổ cắm mới.
+  await page.getByRole("button", { name: /Vẽ dây theo lộ/ }).click();
+  await worldClick(page, 8500, 7000);
+  await worldClick(page, 2000, 3500);
+
+  const panel = page.getByTestId("electrical-panel");
+  await expect(panel.getByText(/4\.150/).first()).toBeVisible({ timeout: 20_000 });
+
+  const dxfPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: /Xuất DXF/ }).click();
+  const dxfDownload = await dxfPromise;
+  expect(dxfDownload.suggestedFilename()).toMatch(/\.dxf$/);
+
+  const excelPromise = page.waitForEvent("download");
+  await panel.getByRole("button", { name: /Xuất Excel/ }).click();
+  const excelDownload = await excelPromise;
+  expect(excelDownload.suggestedFilename()).toMatch(/\.xlsx$/);
+  const excelPath = await excelDownload.path();
+  const { readFileSync } = await import("node:fs");
+  expect(readFileSync(excelPath!)[0]).toBe(0x50);
+
+  console.log(`[scenario] Hoan thanh can ho mau trong ${Math.round((Date.now() - startedAt) / 1000)}s (muc tieu 30 phut)`);
+  expect(Date.now() - startedAt).toBeLessThan(30 * 60 * 1000);
+
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "Xóa dự án" }).click();
   await page.waitForURL("**/du-an");

@@ -196,6 +196,34 @@ export function generateDxf(data: FloorData, meta: DxfMeta = {}): string {
   for (const element of data.elements) {
     if (element.kind === "wall") {
       const half = element.thickness / 2;
+      // Kích thước theo từng đoạn tường: đường kích thước lệch ngoài + nét mốc + chữ số đo.
+      for (let i = 1; i < element.points.length; i += 1) {
+        const a0 = element.points[i - 1];
+        const b0 = element.points[i];
+        const len0 = Math.hypot(b0.x - a0.x, b0.y - a0.y);
+        if (len0 < 1e-9) continue;
+        const nx0 = (-(b0.y - a0.y) / len0) * (half + 350);
+        const ny0 = ((b0.x - a0.x) / len0) * (half + 350);
+        const da = offsetPoint(a0, nx0, ny0);
+        const db = offsetPoint(b0, nx0, ny0);
+        out.push(...line("GHI_CHU", da, db));
+        const tickA1 = offsetPoint(a0, nx0 * 0.6, ny0 * 0.6);
+        const tickA2 = offsetPoint(a0, nx0 * 1.35, ny0 * 1.35);
+        const tickB1 = offsetPoint(b0, nx0 * 0.6, ny0 * 0.6);
+        const tickB2 = offsetPoint(b0, nx0 * 1.35, ny0 * 1.35);
+        out.push(...line("GHI_CHU", tickA1, tickA2));
+        out.push(...line("GHI_CHU", tickB1, tickB2));
+        const angle0 = (Math.atan2(b0.y - a0.y, b0.x - a0.x) * 180) / Math.PI;
+        out.push(
+          ...text(
+            "GHI_CHU",
+            { x: (da.x + db.x) / 2, y: (da.y + db.y) / 2 + 90 },
+            160,
+            String(Math.round(len0)),
+            angle0,
+          ),
+        );
+      }
       for (const seg of wallVisibleSegments(element, openingsAll)) {
         const a = seg.a;
         const b = seg.b;

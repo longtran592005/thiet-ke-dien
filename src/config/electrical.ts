@@ -20,6 +20,33 @@ export const ELECTRICAL_CONFIG = {
   copperResistivityOhmMm2PerM: 0.01724,
   /** Ngưỡng sụt áp cảnh báo (%) — ngưỡng khuyến nghị cần kỹ sư xác nhận theo loại phụ tải. */
   voltageDropWarningPercent: 5,
+  /** Số thiết bị tối đa trên một lộ khi tự chia lộ. */
+  maxDevicesPerCircuit: 8,
+  /** Aptomat tối đa cho một lộ khi tự chia lộ (A). */
+  autoCircuitMaxBreakerA: 20,
+  /** Hiệu suất phát sáng đèn LED tham chiếu (lm/W) — cần kỹ sư xác nhận theo thiết bị thực tế. */
+  lampLumensPerWatt: 90,
+  /** Hệ số sử dụng ánh sáng (utilization factor) giả định khi gợi ý số đèn. */
+  utilizationFactor: 0.5,
+  /** Hệ số duy trì (maintenance factor) giả định khi gợi ý số đèn. */
+  maintenanceFactor: 0.8,
+  /**
+   * Độ rọi mục tiêu theo loại phòng (lux) — ⚠️ SƠ BỘ, đối chiếu TCVN/TCXDVN về
+   * chiếu sáng nhân tạo cho từng không gian trước khi dùng.
+   * Khớp theo từ khoá trong tên phòng, không khớp → default.
+   */
+  roomLuxTargets: {
+    default: 150,
+    keywords: [
+      { match: "khách", lux: 200 },
+      { match: "bếp", lux: 300 },
+      { match: "văn phòng", lux: 300 },
+      { match: "họp", lux: 300 },
+      { match: "xưởng", lux: 200 },
+      { match: "ngủ", lux: 150 },
+      { match: "tắm", lux: 150 },
+    ],
+  },
   /** Ngưỡng lệch pha cảnh báo (%) giữa các pha A/B/C. */
   phaseImbalanceWarningPercent: 15,
   /** Dòng điện định mức aptomat tiêu chuẩn (A) — dãy thông dụng IEC 60898. */
