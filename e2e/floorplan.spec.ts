@@ -84,6 +84,33 @@ test("vẽ tường, đặt thiết bị và tự lưu bản vẽ", async ({ pag
   expect(dxfContent).toContain("AC1009");
   expect(dxfContent).toContain("THIETBI_CHUNG");
 
+  const sampleDxf = [
+    "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC",
+    [
+      "0\nSECTION\n2\nENTITIES",
+      "0\nLINE\n8\nTUONG\n10\n0\n20\n0\n11\n1000\n21\n0",
+      "0\nCIRCLE\n8\nDEN\n10\n500\n20\n500\n40\n150",
+      "0\nENDSEC\n0\nEOF",
+    ].join("\n"),
+  ].join("\n");
+  await page.getByTestId("import-dxf-input").setInputFiles({
+    name: "mau.dxf",
+    mimeType: "application/dxf",
+    buffer: Buffer.from(sampleDxf, "utf8"),
+  });
+  await expect(page.getByText(/Đã nhập DXF/)).toBeVisible({ timeout: 15_000 });
+
+  await page.getByTestId("import-image-input").setInputFiles({
+    name: "mat-bang-1x1.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+      "base64",
+    ),
+  });
+  await expect(page.getByText(/Đã nhập ảnh nền/)).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText(/Đã lưu v/)).toBeVisible({ timeout: 20_000 });
+
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "Xóa dự án" }).click();
   await page.waitForURL("**/du-an");
