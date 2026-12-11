@@ -59,6 +59,17 @@ test("vẽ tường, đặt thiết bị và tự lưu bản vẽ", async ({ pag
   ).toBeVisible();
   await expect(page.getByText(/2 đối tượng/)).toBeVisible();
 
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: /Xuất DXF/ }).click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toMatch(/\.dxf$/);
+  const downloadPath = await download.path();
+  expect(downloadPath).toBeTruthy();
+  const { readFileSync } = await import("node:fs");
+  const dxfContent = readFileSync(downloadPath!, "utf8");
+  expect(dxfContent).toContain("AC1009");
+  expect(dxfContent).toContain("THIETBI_CHUNG");
+
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "Xóa dự án" }).click();
   await page.waitForURL("**/du-an");
