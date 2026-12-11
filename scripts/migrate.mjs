@@ -12,7 +12,20 @@ config({ path: ".env.local" });
  * spinner rồi thoát 1 mà không in lỗi gốc — không chẩn đoán được trên Vercel.
  * Script này in message/code của lỗi kết nối (không bao giờ in URL/mật khẩu).
  */
-const url = process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL;
+function envBySuffix(suffix) {
+  const key = Object.keys(process.env)
+    .filter((name) => name.endsWith(suffix) && process.env[name])
+    .sort()[0];
+  return key ? process.env[key] : undefined;
+}
+
+const url =
+  process.env.DATABASE_URL_UNPOOLED ||
+  envBySuffix("_POSTGRES_URL_NON_POOLING") ||
+  envBySuffix("_POSTGRES_URL_NON_POOLING_NO_SSL") ||
+  process.env.DATABASE_URL ||
+  envBySuffix("_POSTGRES_URL") ||
+  envBySuffix("_POSTGRES_URL_NO_SSL");
 
 if (!url) {
   console.error("[migrate] Thiếu DATABASE_URL_UNPOOLED (và DATABASE_URL dự phòng).");

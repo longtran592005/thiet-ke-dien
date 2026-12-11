@@ -189,7 +189,7 @@ Neon khác nhau nên mọi chuỗi kết nối/secret dưới đây cũng khác 
 
 | Biến | Ý nghĩa | Lấy ở đâu |
 | ---- | ------- | --------- |
-| `DATABASE_URL` | Kết nối runtime của ứng dụng (có pooler) | Neon → database tương ứng → Connection details → **Pooled connection**. Production dùng chuỗi của DB Production, Preview dùng chuỗi của DB Preview |
+| `DATABASE_URL` | Kết nối runtime của ứng dụng (có pooler) | Neon → database tương ứng → Connection details → **Pooled connection**. Production dùng chuỗi của DB Production, Preview dùng chuỗi của DB Preview. Nếu gắn Neon bằng Vercel Marketplace integration, các biến có tiền tố project (`<PROJECT>_POSTGRES_URL`, `<PROJECT>_POSTGRES_URL_NON_POOLING`) cũng được ứng dụng tự nhận diện — không cần tạo thêm `DATABASE_URL`/`DATABASE_URL_UNPOOLED` bằng tay |
 | `DATABASE_URL_UNPOOLED` | Kết nối trực tiếp, dùng cho `drizzle-kit migrate` | Cùng màn hình Neon → **Direct connection** (không có `-pooler`). Chỉ dùng khi chạy migration từ máy, không cần thiết ở runtime |
 | `BETTER_AUTH_SECRET` | Khoá ký phiên đăng nhập (≥ 32 byte) | Tự sinh bằng lệnh ở mục 3 bên dưới. **Mỗi môi trường một giá trị** |
 | `BETTER_AUTH_URL` | URL công khai của ứng dụng | Production: `https://<miền-của-bạn>`. Preview: để trống (ứng dụng tự suy từ request) hoặc đặt URL preview cố định; nếu đăng nhập báo “Invalid origin” thì bổ sung origin cụ thể ở biến dưới |

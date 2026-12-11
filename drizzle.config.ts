@@ -4,7 +4,19 @@ import { defineConfig } from "drizzle-kit";
 config({ path: ".env.local" });
 config();
 
-const url = process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL;
+function envBySuffix(suffix: string) {
+  const key = Object.keys(process.env)
+    .filter((name) => name.endsWith(suffix) && process.env[name])
+    .sort()[0];
+  return key ? process.env[key] : undefined;
+}
+
+const url =
+  process.env.DATABASE_URL_UNPOOLED ||
+  envBySuffix("_POSTGRES_URL_NON_POOLING") ||
+  envBySuffix("_POSTGRES_URL_NON_POOLING_NO_SSL") ||
+  process.env.DATABASE_URL ||
+  envBySuffix("_POSTGRES_URL");
 
 if (!url) {
   throw new Error(

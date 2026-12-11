@@ -58,6 +58,46 @@ function runMigrate() {
   }
 }
 
+function isLocalValue(value) {
+  try {
+    return ["localhost", "127.0.0.1", "::1"].includes(new URL(value).hostname);
+  } catch {
+    return false;
+  }
+}
+
+function envValuesBySuffix(suffix) {
+  return Object.keys(process.env)
+    .filter((key) => key.endsWith(suffix) && process.env[key])
+    .sort()
+    .map((key) => process.env[key]);
+}
+
+function pickNonLocal(candidates) {
+  return candidates.flat().find((value) => value && !isLocalValue(value));
+}
+
+/**
+ * Neon qua Vercel Marketplace đặt biến có tiền tố project
+ * (vd. THIET_KE_DIEN_POSTGRES_URL_NON_POOLING) thay vì DATABASE_URL_UNPOOLED.
+ * Build trên Vercel luôn cần host từ xa nên bỏ qua ứng viên localhost.
+ */
+function resolveDirectUrl() {
+  return pickNonLocal([
+    process.env.DATABASE_URL_UNPOOLED,
+    envValuesBySuffix("_POSTGRES_URL_NON_POOLING"),
+    envValuesBySuffix("_POSTGRES_URL_NON_POOLING_NO_SSL"),
+  ]);
+}
+
+function resolvePooledUrl() {
+  return pickNonLocal([
+    process.env.DATABASE_URL,
+    envValuesBySuffix("_POSTGRES_URL"),
+    envValuesBySuffix("_POSTGRES_URL_NO_SSL"),
+  ]);
+}
+
 /**
  * Chuẩn hoá chuỗi kết nối trước khi đưa cho drizzle-kit (driver postgres.js):
  * Neon từ xa bắt buộc TLS nên bổ sung sslmode=require nếu thiếu, và loại bỏ
@@ -137,14 +177,31 @@ const previewMayMigrate =
   vercelEnv === "preview" && process.env.ALLOW_PREVIEW_MIGRATE === "1";
 
 if (isProduction || previewMayMigrate) {
-  if (!process.env.DATABASE_URL_UNPOOLED) {
+  const directUrl = resolveDirectUrl();
+  if (!directUrl) {
     console.error(
-      "[build] Thiếu DATABASE_URL_UNPOOLED cho môi trường này. " +
-        "Thêm biến (chuỗi Direct connection của Neon) ở Vercel > Settings > " +
+      "[build] Thiếu chuỗi kết nối Direct cho môi trường này. Cần một trong hai: " +
+        "DATABASE_URL_UNPOOLED, hoặc biến Neon integration *_POSTGRES_URL_NON_POOLING " +
+        "(tự sinh khi gắn Neon qua Vercel Marketplace). Kiểm tra ở Vercel > Settings > " +
         "Environment Variables với đúng phạm vi môi trường, rồi Redeploy. " +
         "Build dừng tại đây, chưa chạy migration.",
     );
     process.exit(1);
+  }
+  process.env.DATABASE_URL_UNPOOLED = directUrl;
+
+  const pooledUrl = resolvePooledUrl();
+  if (pooledUrl) {
+    process.env.DATABASE_URL = pooledUrl;
+  }
+
+  const authUrl = process.env.BETTER_AUTH_URL;
+  if (authUrl && isLocalValue(authUrl)) {
+    console.error(
+      "[build] Cảnh báo: BETTER_AUTH_URL đang trỏ về localhost — đặt thành URL " +
+        "Production thật (https://<miền-của-bạn>) nếu không đăng nhập sẽ lỗi. " +
+        "Build vẫn chạy tiếp.",
+    );
   }
 
   prepareDatabaseUrl();

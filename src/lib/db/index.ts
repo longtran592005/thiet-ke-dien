@@ -3,6 +3,7 @@ import { drizzle as drizzleNeon } from "drizzle-orm/neon-http";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
+import { isRemoteEnvironment, resolveDatabaseUrls } from "./env";
 import * as schema from "./schema";
 
 /**
@@ -39,10 +40,18 @@ let cached: Database | null = null;
 export function getDb(): Database {
   if (cached) return cached;
 
-  const url = process.env.DATABASE_URL;
+  // Nhận cả DATABASE_URL chuẩn lẫn biến Neon integration (*_POSTGRES_URL).
+  // Trên Vercel, giá trị localhost (import nhầm từ .env.local) bị bỏ qua.
+  const { pooled, direct } = resolveDatabaseUrls(
+    process.env,
+    isRemoteEnvironment(process.env),
+  );
+  const url = pooled ?? direct;
   if (!url) {
     throw new Error(
-      "Thiếu DATABASE_URL. Sao chép .env.example thành .env.local và điền chuỗi kết nối Neon.",
+      "Thiếu DATABASE_URL và biến Neon integration (*_POSTGRES_URL). " +
+        "Đặt biến trong Vercel > Settings > Environment Variables (đúng phạm vi môi trường) " +
+        "hoặc sao chép .env.example thành .env.local khi chạy local.",
     );
   }
 
