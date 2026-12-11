@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { desc, eq } from "drizzle-orm";
 import { FolderOpen, Layers, PencilRuler, Plus } from "lucide-react";
+import { createSampleProjectAction } from "@/app/actions/projects";
 import { CreateProjectForm } from "@/components/projects/create-project-form";
 import { ProjectCard } from "@/components/projects/project-card";
 import { Badge } from "@/components/ui/badge";
@@ -104,6 +105,52 @@ export default async function ProjectsPage() {
       </section>
 
       {can(role, "project:create") ? <CreateProjectForm /> : null}
+
+      {can(role, "project:create") ? (
+        <section className="card p-5">
+          <p className="eyebrow">Bắt đầu nhanh</p>
+          <h2 className="mt-1.5 text-[15px] font-bold text-ink-900">
+            Dự án mẫu — mở ra là vẽ tiếp được ngay
+          </h2>
+          <div className="mt-3.5 grid gap-3 sm:grid-cols-3">
+            {[
+              {
+                kind: "apartment",
+                title: "Căn hộ 2 phòng ngủ",
+                detail: "Khách, 2 phòng ngủ, bếp — đủ lộ chiếu sáng/ổ cắm/điều hòa.",
+              },
+              {
+                kind: "office",
+                title: "Văn phòng",
+                detail: "Khu làm việc chung + phòng họp, bàn ghế và ổ cắm theo hàng.",
+              },
+              {
+                kind: "workshop",
+                title: "Nhà xưởng",
+                detail: "3 động cơ ba pha, chiếu sáng nhà xưởng, ổ cắm xưởng.",
+              },
+            ].map((sample) => (
+              <form
+                key={sample.kind}
+                action={createSampleProjectAction}
+                className="rounded-xl border border-ink-900/10 bg-paper/60 p-4"
+              >
+                <input type="hidden" name="kind" value={sample.kind} />
+                <p className="text-[13.5px] font-bold text-ink-900">{sample.title}</p>
+                <p className="mt-1 min-h-[2.6em] text-[12px] leading-relaxed text-ink-400">
+                  {sample.detail}
+                </p>
+                <button
+                  type="submit"
+                  className="mt-3 w-full rounded-xl bg-ink-900 px-3 py-2 text-[12.5px] font-semibold text-white transition-colors hover:bg-ink-800"
+                >
+                  Tạo dự án mẫu
+                </button>
+              </form>
+            ))}
+          </div>
+        </section>
+      ) : null}
 
       {rows.length === 0 ? (
         <EmptyProjects canCreate={can(role, "project:create")} />

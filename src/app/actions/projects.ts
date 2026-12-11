@@ -8,6 +8,7 @@ import { getDb } from "@/lib/db";
 import { floors, projects, user } from "@/lib/db/schema";
 import type { FormState } from "@/lib/forms";
 import { canDeleteProject, canModifyProject, parseRole } from "@/lib/rbac";
+import { SAMPLE_PROJECTS, type SampleKind } from "@/lib/floorplan/templates";
 import { requireCapability, requireSession } from "@/lib/session";
 import {
   createProjectSchema,
@@ -50,6 +51,37 @@ export async function createProjectAction(
       ownerId: session.user.id,
     })
     .returning({ id: projects.id });
+
+  revalidatePath("/du-an");
+  redirect(`/du-an/${created.id}`);
+}
+
+/** Tạo dự án mẫu dựng sẵn (căn hộ/văn phòng/xưởng) thuộc về người dùng hiện tại. */
+export async function createSampleProjectAction(formData: FormData): Promise<void> {
+  const session = await requireCapability("project:create");
+  const kind = formString(formData, "kind") as SampleKind;
+  const sample = SAMPLE_PROJECTS.find((item) => item.kind === kind);
+  if (!sample) {
+    redirect("/du-an");
+  }
+
+  const db = getDb();
+  const [created] = await db
+    .insert(projects)
+    .values({
+      name: sample.name,
+      description: sample.description,
+      category: sample.category,
+      ownerId: session.user.id,
+    })
+    .returning({ id: projects.id });
+
+  await db.insert(floors).values({
+    projectId: created.id,
+    name: "Tầng 1",
+    level: 1,
+    data: sample.build(),
+  });
 
   revalidatePath("/du-an");
   redirect(`/du-an/${created.id}`);

@@ -2,13 +2,17 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  Box,
   Cable,
   Copy,
   DoorOpen,
   Download,
+  Eye,
+  EyeOff,
   FileImage,
   FileText,
   FileUp,
+  FlipHorizontal2,
   Hand,
   Magnet,
   Maximize,
@@ -17,6 +21,7 @@ import {
   RotateCw,
   Ruler,
   Save,
+  Search,
   Square,
   Trash2,
   Undo2,
@@ -28,6 +33,7 @@ import { buttonClass } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 import {
   DEVICE_CATALOG,
+  FURNITURE_CATALOG,
   createElementId,
   dataBounds,
   deviceCatalogItem,
@@ -38,21 +44,22 @@ import {
   polylineLength,
   snapPoint,
   translateElementsWithAttachments,
-  circuitColor,
   CIRCUIT_COLORS,
   migrateFloorData,
-  withImageWidth,
   type CircuitElement,
+  type DeviceCatalogItem,
   type DeviceType,
   type FloorData,
   type ImageElement,
   type FloorElement,
-  type Phase,
+  type OpeningElement,
   type Point,
 } from "@/lib/floorplan/model";
 import { generateDxf, slugifyDxfFileName } from "@/lib/floorplan/dxf";
 import { parseDxfToFloorData } from "@/lib/floorplan/import-dxf";
 import { useEditorStore, type EditorTool } from "@/lib/floorplan/store";
+import { ElementProperties } from "./element-properties";
+import { ElementShape } from "./element-shape";
 
 const editorStore = useEditorStore.getState;
 
@@ -130,14 +137,6 @@ type EditorProps = {
   canEdit: boolean;
 };
 
-const PHASE_COLORS: Record<string, string> = {
-  A: "#cf4b4b",
-  B: "#e8a13a",
-  C: "#2b93b8",
-  "3P": "#11203a",
-  "": "#5f7697",
-};
-
 export function FloorplanEditor({
   projectId,
   projectName,
@@ -184,6 +183,47 @@ export function FloorplanEditor({
   >({ kind: "idle" });
   const [serverVersion, setServerVersion] = useState(initialVersion);
   const [importMsg, setImportMsg] = useState<string | null>(null);
+  const [pendingRect, setPendingRect] = useState<Point | null>(null);
+  const [wallLenInput, setWallLenInput] = useState("");
+  const wallLenRef = useRef("");
+  const cursorRef = useRef<Point | null>(null);
+  const [paletteQuery, setPaletteQuery] = useState("");
+  const [paletteCategory, setPaletteCategory] = useState<"all" | "dien" | "noithat">("all");
+  const [pendingCustomId, setPendingCustomId] = useState<string | null>(null);
+  const [hiddenKinds, setHiddenKinds] = useState<Set<string>>(new Set());
+  const [showOnboard, setShowOnboard] = useState(false);
+  const [customDevices, setCustomDevices] = useState<
+    { id: string; name: string; w: number; h: number; powerW: number; voltageV: number; powerFactor: number; mountingHeightMm: number }[]
+  >(() => {
+    try {
+      const raw = localStorage.getItem("tkd-custom-devices");
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("tkd-custom-devices", JSON.stringify(customDevices));
+    } catch {
+      // Lưu trữ cục bộ lỗi thì bỏ qua.
+    }
+  }, [customDevices]);
+  useEffect(() => {
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      try {
+        setShowOnboard(localStorage.getItem("tkd-onboarded") !== "1");
+      } catch {
+        setShowOnboard(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const dxfInputRef = useRef<HTMLInputElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -265,6 +305,66 @@ export function FloorplanEditor({
   const maybeSnap = useCallback(
     (p: Point): Point => snapPoint(p, 100, snapEnabled),
     [snapEnabled],
+  );
+
+  /**
+   * Bắt điểm khi vẽ tường: đầu mút thiết bị/tường/cửa → điểm giữa đoạn tường →
+   * vuông góc với đoạn trước (khi hướng đi gần vuông góc) → lưới 100mm.
+   */
+  const snapForWall = useCallback(
+    (raw: Point): Point => {
+      const els = editorStore().elements;
+      const candidates: Point[] = [];
+      for (const el of els) {
+        if (el.kind === "wall") {
+          candidates.push(...el.points);
+          for (let i = 1; i < el.points.length; i += 1) {
+            candidates.push({
+              x: (el.points[i - 1].x + el.points[i].x) / 2,
+              y: (el.points[i - 1].y + el.points[i].y) / 2,
+            });
+          }
+        } else if (el.kind === "device" || el.kind === "door" || el.kind === "window" || el.kind === "image" || el.kind === "room") {
+          candidates.push({ x: el.x, y: el.y });
+        }
+      }
+      let best: Point | null = null;
+      let bestDist = 350;
+      for (const candidate of candidates) {
+        const d = Math.hypot(candidate.x - raw.x, candidate.y - raw.y);
+        if (d < bestDist) {
+          bestDist = d;
+          best = candidate;
+        }
+      }
+      if (best) return { ...best };
+
+      const pending = pendingWallRef.current;
+      if (pending.length >= 2) {
+        const last = pending[pending.length - 1];
+        const prev = pending[pending.length - 2];
+        const segLen = Math.hypot(last.x - prev.x, last.y - prev.y);
+        if (segLen > 0) {
+          const ux = (last.x - prev.x) / segLen;
+          const uy = (last.y - prev.y) / segLen;
+          const rel = { x: raw.x - last.x, y: raw.y - last.y };
+          const relLen = Math.hypot(rel.x, rel.y);
+          if (relLen > 50) {
+            for (const sign of [1, -1]) {
+              const px = -uy * sign;
+              const py = ux * sign;
+              const cos = (rel.x * px + rel.y * py) / relLen;
+              if (cos > 0.966) {
+                const t = rel.x * px + rel.y * py;
+                return { x: last.x + px * t, y: last.y + py * t };
+              }
+            }
+          }
+        }
+      }
+      return maybeSnap(raw);
+    },
+    [maybeSnap],
   );
 
   /* Zoom quanh con trỏ */
@@ -421,6 +521,44 @@ export function FloorplanEditor({
     [canEdit],
   );
 
+  const placeCustomDevice = useCallback(
+    (
+      world: Point,
+      def: {
+        name: string;
+        w: number;
+        h: number;
+        powerW: number;
+        voltageV: number;
+        powerFactor: number;
+        mountingHeightMm: number;
+      },
+    ) => {
+      if (!canEdit) return;
+      const id = createElementId();
+      editorStore().addElements([
+        {
+          id,
+          kind: "device",
+          deviceType: "custom",
+          x: world.x,
+          y: world.y,
+          w: def.w,
+          h: def.h,
+          rotation: 0,
+          label: def.name,
+          powerW: def.powerW,
+          voltageV: def.voltageV,
+          powerFactor: def.powerFactor,
+          mountingHeightMm: def.mountingHeightMm,
+          circuitId: null,
+        },
+      ]);
+      editorStore().setSelectedIds([id]);
+    },
+    [canEdit],
+  );
+
   const deviceAt = useCallback(
     (p: Point): FloorElement | undefined => {
       for (const el of useEditorStore.getState().elements) {
@@ -473,6 +611,27 @@ export function FloorplanEditor({
       }
       if (typing) return;
       const state = editorStore();
+      if (
+        canEdit &&
+        state.tool === "wall" &&
+        pendingWallRef.current.length >= 1 &&
+        /^[0-9]$/.test(event.key)
+      ) {
+        wallLenRef.current += event.key;
+        setWallLenInput(wallLenRef.current);
+        return;
+      }
+      if (
+        canEdit &&
+        state.tool === "wall" &&
+        event.key === "Backspace" &&
+        wallLenRef.current
+      ) {
+        wallLenRef.current = wallLenRef.current.slice(0, -1);
+        setWallLenInput(wallLenRef.current);
+        event.preventDefault();
+        return;
+      }
       if ((event.key === "Delete" || event.key === "Backspace") && canEdit) {
         state.deleteElements(state.selectedIds);
       } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
@@ -490,9 +649,41 @@ export function FloorplanEditor({
       } else if ((event.key === "r" || event.key === "R") && canEdit) {
         state.rotateElements(state.selectedIds, 45);
       } else if (event.key === "Enter") {
-        if (useEditorStore.getState().tool === "wall") finishWall();
-        if (useEditorStore.getState().tool === "wire") finishWire();
+        if (state.tool === "wall") {
+          if (wallLenRef.current) {
+            const len = Number(wallLenRef.current);
+            const pend = pendingWallRef.current;
+            const last = pend[pend.length - 1];
+            if (len > 0 && last) {
+              let dirX = 1;
+              let dirY = 0;
+              const cur = cursorRef.current;
+              if (cur && Math.hypot(cur.x - last.x, cur.y - last.y) > 1) {
+                dirX = cur.x - last.x;
+                dirY = cur.y - last.y;
+              } else if (pend.length >= 2) {
+                const prev = pend[pend.length - 2];
+                dirX = last.x - prev.x;
+                dirY = last.y - prev.y;
+              }
+              const dl = Math.hypot(dirX, dirY) || 1;
+              const nextPoint = {
+                x: Math.round(last.x + (dirX / dl) * len),
+                y: Math.round(last.y + (dirY / dl) * len),
+              };
+              setPendingWallBoth([...pend, nextPoint]);
+            }
+            wallLenRef.current = "";
+            setWallLenInput("");
+          } else {
+            finishWall();
+          }
+        }
+        if (state.tool === "wire") finishWire();
       } else if (event.key === "Escape") {
+        wallLenRef.current = "";
+        setWallLenInput("");
+        setPendingRect(null);
         setPendingWallBoth([]);
         setPendingWireBoth([]);
         setMeasure(null);
@@ -525,14 +716,20 @@ export function FloorplanEditor({
     const state = editorStore();
 
     if (effectiveTool === "device") {
-      placeDevice(world, pendingDeviceType);
+      if (pendingCustomId) {
+        const def = customDevices.find((item) => item.id === pendingCustomId);
+        if (def) placeCustomDevice(world, def);
+      } else {
+        placeDevice(world, pendingDeviceType);
+      }
       return;
     }
     if (effectiveTool === "wall") {
+      const wp = snapForWall(raw);
       const prev = pendingWallRef.current;
       const last = prev[prev.length - 1];
-      if (!(last && Math.hypot(last.x - world.x, last.y - world.y) < 1)) {
-        setPendingWallBoth([...prev, world]);
+      if (!(last && Math.hypot(last.x - wp.x, last.y - wp.y) < 1)) {
+        setPendingWallBoth([...prev, wp]);
       }
       return;
     }
@@ -558,6 +755,44 @@ export function FloorplanEditor({
             device && device.kind === "device" ? device.id : null;
         }
         setPendingWireBoth([...pendingWireRef.current, point]);
+      }
+      return;
+    }
+    if (effectiveTool === "room") {
+      if (!pendingRect) {
+        setPendingRect(world);
+      } else {
+        const x1 = Math.min(pendingRect.x, world.x);
+        const x2 = Math.max(pendingRect.x, world.x);
+        const y1 = Math.min(pendingRect.y, world.y);
+        const y2 = Math.max(pendingRect.y, world.y);
+        setPendingRect(null);
+        if (x2 - x1 >= 100 && y2 - y1 >= 100 && canEdit) {
+          const roomCount = state.elements.filter((el) => el.kind === "room").length;
+          state.addElements([
+            {
+              id: createElementId(),
+              kind: "wall",
+              thickness: 200,
+              points: [
+                { x: x1, y: y1 },
+                { x: x2, y: y1 },
+                { x: x2, y: y2 },
+                { x: x1, y: y2 },
+                { x: x1, y: y1 },
+              ],
+            },
+            {
+              id: createElementId(),
+              kind: "room",
+              x: (x1 + x2) / 2,
+              y: (y1 + y2) / 2,
+              w: x2 - x1,
+              h: y2 - y1,
+              name: `Phòng ${roomCount + 1}`,
+            },
+          ]);
+        }
       }
       return;
     }
@@ -599,7 +834,8 @@ export function FloorplanEditor({
 
   const onPointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
     const raw = toWorld(event.clientX, event.clientY);
-    setCursor(maybeSnap(raw));
+    cursorRef.current = raw;
+    setCursor(tool === "wall" ? snapForWall(raw) : maybeSnap(raw));
 
     if (panRef.current && view) {
       const dx = event.clientX - panRef.current.x;
@@ -653,9 +889,16 @@ export function FloorplanEditor({
 
   const onDrop = (event: React.DragEvent<SVGSVGElement>) => {
     event.preventDefault();
-    const type = event.dataTransfer.getData("application/x-device-type") as DeviceType;
-    if (!DEVICE_CATALOG.some((item) => item.type === type)) return;
-    placeDevice(maybeSnap(toWorld(event.clientX, event.clientY)), type);
+    const rawType = event.dataTransfer.getData("application/x-device-type");
+    const world = maybeSnap(toWorld(event.clientX, event.clientY));
+    if (rawType.startsWith("custom:")) {
+      const def = customDevices.find((item) => item.id === rawType.slice("custom:".length));
+      if (def) placeCustomDevice(world, def);
+      return;
+    }
+    const type = rawType as DeviceType;
+    if (![...DEVICE_CATALOG, ...FURNITURE_CATALOG].some((item) => item.type === type)) return;
+    placeDevice(world, type);
   };
 
   async function handleDxfImport(file: File) {
@@ -744,6 +987,35 @@ export function FloorplanEditor({
   const circuits = elements.filter(
     (el): el is CircuitElement => el.kind === "circuit",
   );
+  const paletteItems: (DeviceCatalogItem & { customId?: string })[] = [
+    ...DEVICE_CATALOG,
+    ...FURNITURE_CATALOG,
+    ...customDevices.map((def) => ({
+      type: "custom" as const,
+      label: def.name,
+      w: def.w,
+      h: def.h,
+      glyph: def.name.slice(0, 2).toUpperCase(),
+      category: "dien" as const,
+      powerW: def.powerW,
+      voltageV: def.voltageV,
+      powerFactor: def.powerFactor,
+      mountingHeightMm: def.mountingHeightMm,
+      customId: def.id,
+    })),
+  ].filter((item) => {
+    if (paletteCategory !== "all" && item.category !== paletteCategory) return false;
+    const q = paletteQuery.trim().toLowerCase();
+    return !q || item.label.toLowerCase().includes(q);
+  });
+  const visibleElements = elements.filter((el) => {
+    const group =
+      el.kind === "door" || el.kind === "window" ? "opening" : el.kind;
+    return !hiddenKinds.has(group);
+  });
+  const openings = elements.filter(
+    (el): el is OpeningElement => el.kind === "door" || el.kind === "window",
+  );
   const totalWireMm = wires.reduce((sum, wire) => sum + polylineLength(wire.points), 0);
 
   const gridLines: { x1: number; y1: number; x2: number; y2: number; major: boolean }[] = [];
@@ -769,6 +1041,7 @@ export function FloorplanEditor({
     { tool: "window", label: "Đặt cửa sổ", icon: <Square className="h-4 w-4" /> },
     { tool: "wire", label: "Vẽ dây theo lộ", icon: <Cable className="h-4 w-4" /> },
     { tool: "measure", label: "Đo kích thước (M)", icon: <Ruler className="h-4 w-4" /> },
+    { tool: "room", label: "Phòng chữ nhật", icon: <Box className="h-4 w-4" /> },
   ];
 
   return (
@@ -955,25 +1228,71 @@ export function FloorplanEditor({
             </button>
           </div>
 
-          <p className="eyebrow mb-2 mt-5">Thiết bị — kéo thả hoặc bấm rồi bấm vào mặt bằng</p>
-          <div className="grid grid-cols-2 gap-1.5">
-            {DEVICE_CATALOG.map((item) => (
+          <p className="eyebrow mb-2 mt-5">Thiết bị &amp; nội thất — kéo thả hoặc bấm rồi bấm vào mặt bằng</p>
+          <div className="mb-2 flex gap-1.5">
+            <label className="relative flex-1">
+              <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-ink-300" aria-hidden="true" />
+              <input
+                value={paletteQuery}
+                onChange={(e) => setPaletteQuery(e.target.value)}
+                placeholder="Tìm thiết bị…"
+                aria-label="Tìm thiết bị"
+                className="input h-9 pl-8 text-[12.5px]"
+              />
+            </label>
+          </div>
+          <div className="mb-2 flex gap-1.5">
+            {(
+              [
+                ["all", "Tất cả"],
+                ["dien", "Thiết bị điện"],
+                ["noithat", "Nội thất"],
+              ] as const
+            ).map(([value, label]) => (
               <button
-                key={item.type}
+                key={value}
+                type="button"
+                onClick={() => setPaletteCategory(value)}
+                className={cn(
+                  "rounded-full border px-2.5 py-1 text-[11px] font-semibold",
+                  paletteCategory === value
+                    ? "border-ink-900 bg-ink-900 text-white"
+                    : "border-ink-900/12 bg-white text-ink-400 hover:border-ink-900/25",
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="scrollbar-thin grid max-h-[260px] grid-cols-2 gap-1.5 overflow-y-auto pr-0.5">
+            {paletteItems.map((item) => (
+              <button
+                key={item.customId ?? item.type}
                 type="button"
                 draggable={canEdit}
                 disabled={!canEdit}
                 onDragStart={(event) => {
-                  event.dataTransfer.setData("application/x-device-type", item.type);
+                  event.dataTransfer.setData(
+                    "application/x-device-type",
+                    item.customId ? `custom:${item.customId}` : item.type,
+                  );
                   event.dataTransfer.effectAllowed = "copy";
                 }}
                 onClick={() => {
-                  setPendingDeviceType(item.type);
+                  if (item.customId) {
+                    setPendingCustomId(item.customId);
+                  } else {
+                    setPendingCustomId(null);
+                    setPendingDeviceType(item.type);
+                  }
                   editorStore().setTool("device");
                 }}
+                title={`${item.label} — ${item.powerW}W · ${item.mountingHeightMm}mm`}
                 className={cn(
                   "rounded-lg border px-2.5 py-2 text-left text-[12px] font-semibold transition-colors disabled:opacity-40",
-                  tool === "device" && pendingDeviceType === item.type
+                  tool === "device" &&
+                    ((item.customId && pendingCustomId === item.customId) ||
+                      (!item.customId && !pendingCustomId && pendingDeviceType === item.type))
                     ? "border-signal-400 bg-signal-300/20 text-signal-600"
                     : "border-ink-900/12 bg-white text-ink-700 hover:border-ink-900/25",
                 )}
@@ -982,7 +1301,51 @@ export function FloorplanEditor({
                 {item.label}
               </button>
             ))}
+            {paletteItems.length === 0 ? (
+              <p className="col-span-2 py-3 text-center text-[12px] text-ink-400">
+                Không tìm thấy thiết bị phù hợp.
+              </p>
+            ) : null}
           </div>
+          {canEdit ? (
+            <details className="mt-2 rounded-lg border border-dashed border-ink-900/15 bg-paper/60 p-2.5">
+              <summary className="cursor-pointer text-[12px] font-semibold text-ink-700">
+                + Tự tạo thiết bị
+              </summary>
+              <form
+                className="mt-2 grid grid-cols-2 gap-2"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const data = new FormData(event.currentTarget);
+                  const name = String(data.get("customName") ?? "").trim();
+                  if (!name) return;
+                  setCustomDevices((prev) => [
+                    ...prev,
+                    {
+                      id: createElementId(),
+                      name,
+                      w: Math.max(10, Number(data.get("customW")) || 200),
+                      h: Math.max(10, Number(data.get("customH")) || 200),
+                      powerW: Math.max(0, Number(data.get("customPower")) || 0),
+                      voltageV: 220,
+                      powerFactor: 0.85,
+                      mountingHeightMm: Math.max(0, Number(data.get("customMount")) || 300),
+                    },
+                  ]);
+                  event.currentTarget.reset();
+                }}
+              >
+                <input name="customName" required placeholder="Tên thiết bị" aria-label="Tên thiết bị tự tạo" className="input col-span-2 h-8 text-[12px]" />
+                <input name="customW" type="number" min={10} defaultValue={200} placeholder="Rộng mm" aria-label="Chiều rộng mm" className="input h-8 text-[12px]" />
+                <input name="customH" type="number" min={10} defaultValue={200} placeholder="Sâu mm" aria-label="Chiều sâu mm" className="input h-8 text-[12px]" />
+                <input name="customPower" type="number" min={0} defaultValue={0} placeholder="Công suất W" aria-label="Công suất W" className="input h-8 text-[12px]" />
+                <input name="customMount" type="number" min={0} defaultValue={300} placeholder="Độ cao lắp mm" aria-label="Độ cao lắp mm" className="input h-8 text-[12px]" />
+                <button type="submit" className="col-span-2 rounded-lg bg-ink-900 py-1.5 text-[12px] font-semibold text-white">
+                  Thêm vào thư viện
+                </button>
+              </form>
+            </details>
+          ) : null}
 
           <div className="mt-5 flex flex-wrap gap-1.5">
             <button
@@ -992,6 +1355,30 @@ export function FloorplanEditor({
               className="inline-flex items-center gap-1 rounded-lg border border-ink-900/12 bg-white px-2.5 py-2 text-[12px] font-semibold text-ink-700 disabled:opacity-40"
             >
               <RotateCw className="h-3.5 w-3.5" /> Xoay 45°
+            </button>
+            <button
+              type="button"
+              disabled={!canEdit || selectedIds.length === 0}
+              onClick={() => editorStore().mirrorElementsById(selectedIds)}
+              className="inline-flex items-center gap-1 rounded-lg border border-ink-900/12 bg-white px-2.5 py-2 text-[12px] font-semibold text-ink-700 disabled:opacity-40"
+            >
+              <FlipHorizontal2 className="h-3.5 w-3.5" /> Đối xứng
+            </button>
+            <button
+              type="button"
+              disabled={!canEdit || selectedIds.length === 0}
+              onClick={() => editorStore().alignElementsById(selectedIds, "left")}
+              className="inline-flex items-center gap-1 rounded-lg border border-ink-900/12 bg-white px-2.5 py-2 text-[12px] font-semibold text-ink-700 disabled:opacity-40"
+            >
+              Căn trái
+            </button>
+            <button
+              type="button"
+              disabled={!canEdit || selectedIds.length === 0}
+              onClick={() => editorStore().alignElementsById(selectedIds, "top")}
+              className="inline-flex items-center gap-1 rounded-lg border border-ink-900/12 bg-white px-2.5 py-2 text-[12px] font-semibold text-ink-700 disabled:opacity-40"
+            >
+              Căn trên
             </button>
             <button
               type="button"
@@ -1040,11 +1427,29 @@ export function FloorplanEditor({
             Giữ Space hoặc chuột giữa để di chuyển mặt bằng; lăn chuột để phóng to.
             Phím: Delete xoá, R xoay, Ctrl+Z/Y hoàn tác/làm lại, Ctrl+C/V nhân bản.
           </p>
+          <details className="mt-3 rounded-lg border border-ink-900/8 bg-paper/60 p-2.5">
+            <summary className="cursor-pointer text-[12px] font-semibold text-ink-700">
+              Danh sách phím tắt
+            </summary>
+            <ul className="mt-2 space-y-1 text-[11.5px] leading-relaxed text-ink-600">
+              <li><strong>Space / chuột giữa</strong>: di chuyển mặt bằng</li>
+              <li><strong>Wheel</strong>: phóng to/thu nhỏ quanh con trỏ</li>
+              <li><strong>Enter</strong>: kết thúc tường/dây; khi đang vẽ tường, gõ số trước rồi Enter để đặt đúng chiều dài đoạn</li>
+              <li><strong>Double-click</strong>: kết thúc tường/dây</li>
+              <li><strong>Esc</strong>: huỷ đang vẽ, về công cụ chọn</li>
+              <li><strong>Delete</strong>: xoá đối tượng đã chọn</li>
+              <li><strong>R</strong>: xoay 45°</li>
+              <li><strong>Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y</strong>: hoàn tác / làm lại</li>
+              <li><strong>Ctrl+C / Ctrl+V</strong>: sao chép / dán đối tượng</li>
+              <li><strong>Shift + bấm</strong>: chọn nhiều đối tượng</li>
+              <li><strong>Kéo chuột trên nền</strong>: chọn theo vùng</li>
+            </ul>
+          </details>
         </aside>
 
         {/* Canvas */}
-        <div ref={wrapRef} className="relative order-1 lg:order-2">
-          <div className="paper-grid h-[440px] w-full sm:h-[560px]">
+        <div className="relative order-1 lg:order-2">
+          <div ref={wrapRef} className="paper-grid h-[440px] w-full sm:h-[560px]">
             <svg
               ref={svgRef}
               data-testid="floorplan-canvas"
@@ -1077,24 +1482,26 @@ export function FloorplanEditor({
                       strokeWidth={line.major ? 18 : 10}
                     />
                   ))}
-                  {elements
+                  {visibleElements
                     .filter((el) => el.kind === "image")
                     .map((el) => (
                       <ElementShape
                         key={el.id}
                         element={el}
                         circuits={circuits}
+                        openings={openings}
                         selected={selectedIds.includes(el.id)}
                         fontSize={fontSize}
                       />
                     ))}
-                  {elements
+                  {visibleElements
                     .filter((el) => el.kind !== "image")
                     .map((el) => (
                       <ElementShape
                         key={el.id}
                         element={el}
                         circuits={circuits}
+                        openings={openings}
                         selected={selectedIds.includes(el.id)}
                         fontSize={fontSize}
                       />
@@ -1131,6 +1538,18 @@ export function FloorplanEditor({
                         <circle key={i} cx={p.x} cy={p.y} r={80} fill="#11203a" />
                       ))}
                     </g>
+                  ) : null}
+                  {pendingRect && cursor ? (
+                    <rect
+                      x={Math.min(pendingRect.x, cursor.x)}
+                      y={Math.min(pendingRect.y, cursor.y)}
+                      width={Math.abs(cursor.x - pendingRect.x)}
+                      height={Math.abs(cursor.y - pendingRect.y)}
+                      fill="rgba(237,163,43,0.10)"
+                      stroke="#cf8412"
+                      strokeWidth={60}
+                      strokeDasharray="180 120"
+                    />
                   ) : null}
                   {measure?.a && measure.b ? (
                     <g>
@@ -1174,6 +1593,30 @@ export function FloorplanEditor({
             {cursor ? `X ${Math.round(cursor.x)} · Y ${Math.round(cursor.y)} mm` : "— mm"}
             {view ? ` · zoom ${Math.round(view.scale * 10000) / 100}%` : ""}
           </div>
+          {showOnboard ? (
+            <div className="pointer-events-none absolute left-3 top-3 z-10 max-w-[320px] rounded-2xl border border-ink-900/10 bg-white/95 p-4 shadow-[var(--shadow-lift)]">
+              <p className="text-[13px] font-bold text-ink-900">Bắt đầu vẽ trong 3 bước</p>
+              <ol className="mt-2 list-decimal space-y-1 pl-4 text-[12px] leading-relaxed text-ink-600">
+                <li>Chọn “Phòng chữ nhật” hoặc “Vẽ tường”, bấm các điểm để dựng phòng (gõ số + Enter để nhập đúng chiều dài đoạn).</li>
+                <li>Kéo thả thiết bị từ thư viện bên trái, đặt cửa lên tường.</li>
+                <li>Tạo lộ điện, gán thiết bị vào lộ, vẽ dây giữa các thiết bị — tải tự tính ở panel bên dưới.</li>
+              </ol>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowOnboard(false);
+                  try {
+                    localStorage.setItem("tkd-onboarded", "1");
+                  } catch {
+                    // bỏ qua lưu trữ cục bộ
+                  }
+                }}
+                className="pointer-events-auto mt-3 rounded-xl bg-ink-900 px-4 py-2 text-[12.5px] font-semibold text-white"
+              >
+                Bắt đầu
+              </button>
+            </div>
+          ) : null}
           {(pendingWall.length > 0 || pendingWire.length > 0) && cursor ? (
             <div className="pointer-events-none absolute right-3 top-2 rounded-md bg-ink-900 px-2.5 py-1 font-mono text-[11px] font-semibold text-white">
               Đoạn hiện tại:{" "}
@@ -1186,12 +1629,62 @@ export function FloorplanEditor({
                 ),
               )}{" "}
               mm · Enter để kết thúc · Esc huỷ
+              {wallLenInput ? (
+                <span className="block text-signal-300">
+                  Đang gõ độ dài: {wallLenInput} mm — Enter áp dụng đoạn
+                </span>
+              ) : pendingWall.length > 0 ? (
+                <span className="block opacity-70">Gõ số để nhập đúng chiều dài đoạn tiếp theo</span>
+              ) : null}
             </div>
           ) : null}
         </div>
 
         {/* Cột phải: thuộc tính + lộ dây */}
         <aside className="order-3 border-t border-ink-900/8 p-4 lg:border-l lg:border-t-0">
+          <p className="eyebrow mb-2">Lớp hiển thị</p>
+          <div className="mb-4 flex flex-wrap gap-1.5">
+            {(
+              [
+                ["wall", "Tường"],
+                ["opening", "Cửa"],
+                ["device", "Thiết bị"],
+                ["wire", "Dây"],
+                ["image", "Ảnh nền"],
+                ["room", "Phòng"],
+              ] as const
+            ).map(([kind, label]) => {
+              const hidden = hiddenKinds.has(kind);
+              return (
+                <button
+                  key={kind}
+                  type="button"
+                  aria-pressed={!hidden}
+                  onClick={() =>
+                    setHiddenKinds((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(kind)) next.delete(kind);
+                      else next.add(kind);
+                      return next;
+                    })
+                  }
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold",
+                    hidden
+                      ? "border-ink-900/15 bg-paper text-ink-300 line-through"
+                      : "border-ink-900/15 bg-white text-ink-700",
+                  )}
+                >
+                  {hidden ? (
+                    <EyeOff className="h-3 w-3" aria-hidden="true" />
+                  ) : (
+                    <Eye className="h-3 w-3" aria-hidden="true" />
+                  )}
+                  {label}
+                </button>
+              );
+            })}
+          </div>
           <p className="eyebrow">Thuộc tính</p>
           {selected.length === 0 ? (
             <p className="mt-2 text-[12.5px] leading-relaxed text-ink-400">
@@ -1287,676 +1780,5 @@ export function FloorplanEditor({
         </aside>
       </div>
     </section>
-  );
-}
-
-function ElementShape({
-  element,
-  circuits = [],
-  selected,
-  fontSize,
-}: {
-  element: FloorElement;
-  circuits?: CircuitElement[];
-  selected: boolean;
-  fontSize: number;
-}) {
-  const outline = selected ? "#eda32b" : undefined;
-
-  if (element.kind === "wall") {
-    const points = element.points.map((p) => `${p.x},${p.y}`).join(" ");
-    return (
-      <g>
-        {selected ? (
-          <polyline
-            points={points}
-            fill="none"
-            stroke="#eda32b"
-            strokeWidth={element.thickness + 160}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            opacity={0.45}
-          />
-        ) : null}
-        <polyline
-          points={points}
-          fill="none"
-          stroke="#11203a"
-          strokeWidth={element.thickness}
-          strokeLinecap="square"
-          strokeLinejoin="miter"
-        />
-        {element.points.map((p, i) => (
-          <circle key={i} cx={p.x} cy={p.y} r={70} fill="#11203a" />
-        ))}
-        {element.points.slice(1).map((p, i) => {
-          const a = element.points[i];
-          return (
-            <text
-              key={`len-${i}`}
-              x={(a.x + p.x) / 2}
-              y={(a.y + p.y) / 2 - 140}
-              textAnchor="middle"
-              fontSize={fontSize * 0.8}
-              fill="#5f7697"
-            >
-              {Math.round(distance(a, p))}
-            </text>
-          );
-        })}
-      </g>
-    );
-  }
-
-  if (element.kind === "door") {
-    return (
-      <g transform={`translate(${element.x} ${element.y}) rotate(${element.angle})`}>
-        <line x1={-element.width / 2} y1={0} x2={element.width / 2} y2={0} stroke={outline ?? "#11203a"} strokeWidth={selected ? 90 : 60} />
-        <path
-          d={`M ${-element.width / 2} 0 A ${element.width} ${element.width} 0 0 1 ${element.width / 2} ${element.width}`}
-          fill="none"
-          stroke={outline ?? "#8a94a6"}
-          strokeWidth={45}
-          strokeDasharray="90 70"
-        />
-        <line x1={-element.width / 2} y1={0} x2={-element.width / 2} y2={element.width} stroke={outline ?? "#5f7697"} strokeWidth={55} />
-        <text x={0} y={-160} textAnchor="middle" fontSize={fontSize * 0.8} fill="#5f7697">
-          C {element.width}
-        </text>
-      </g>
-    );
-  }
-
-  if (element.kind === "window") {
-    return (
-      <g transform={`translate(${element.x} ${element.y}) rotate(${element.angle})`}>
-        <rect
-          x={-element.width / 2}
-          y={-70}
-          width={element.width}
-          height={140}
-          fill="#d9eef7"
-          stroke={outline ?? "#2b93b8"}
-          strokeWidth={selected ? 90 : 55}
-        />
-        <line x1={-element.width / 2} y1={0} x2={element.width / 2} y2={0} stroke={outline ?? "#2b93b8"} strokeWidth={40} />
-        <text x={0} y={-220} textAnchor="middle" fontSize={fontSize * 0.8} fill="#1b6079">
-          S {element.width}
-        </text>
-      </g>
-    );
-  }
-
-  if (element.kind === "wire") {
-    const points = element.points.map((p) => `${p.x},${p.y}`).join(" ");
-    const mid = element.points[Math.floor(element.points.length / 2)];
-    const wireColor = element.circuitId
-      ? circuitColor(element.circuitId, circuits)
-      : (PHASE_COLORS[element.phase] ?? PHASE_COLORS[""]);
-    const circuitName =
-      circuits.find((circuit) => circuit.id === element.circuitId)?.name ?? element.circuit;
-    return (
-      <g>
-        {selected ? (
-          <polyline points={points} fill="none" stroke="#eda32b" strokeWidth={180} opacity={0.4} />
-        ) : null}
-        <polyline
-          points={points}
-          fill="none"
-          stroke={wireColor}
-          strokeWidth={selected ? 80 : 45}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-        {element.points.map((p, i) => (
-          <circle key={i} cx={p.x} cy={p.y} r={65} fill={wireColor} />
-        ))}
-        {circuitName ? (
-          <text
-            x={mid.x}
-            y={mid.y - 160}
-            textAnchor="middle"
-            fontSize={fontSize * 0.85}
-            fontWeight={600}
-            fill="#11203a"
-          >
-            {circuitName}
-          </text>
-        ) : null}
-      </g>
-    );
-  }
-
-  if (element.kind === "image") {
-    return (
-      <g transform={`translate(${element.x} ${element.y}) rotate(${element.rotation})`}>
-        <image
-          href={element.src}
-          x={-element.w / 2}
-          y={-element.h / 2}
-          width={element.w}
-          height={element.h}
-          preserveAspectRatio="none"
-          opacity={0.92}
-        />
-        {selected ? (
-          <rect
-            x={-element.w / 2}
-            y={-element.h / 2}
-            width={element.w}
-            height={element.h}
-            fill="none"
-            stroke="#eda32b"
-            strokeWidth={70}
-            strokeDasharray="180 120"
-          />
-        ) : null}
-      </g>
-    );
-  }
-
-  if (element.kind === "circuit") {
-    return null;
-  }
-
-  const item = deviceCatalogItem(element.deviceType);
-  return (
-    <g transform={`translate(${element.x} ${element.y}) rotate(${element.rotation})`}>
-      <rect
-        x={-element.w / 2 - (selected ? 60 : 0)}
-        y={-element.h / 2 - (selected ? 60 : 0)}
-        width={element.w + (selected ? 120 : 0)}
-        height={element.h + (selected ? 120 : 0)}
-        rx={90}
-        fill={selected ? "rgba(237,163,43,0.18)" : "rgba(255,255,255,0.92)"}
-        stroke={outline ?? "#2b93b8"}
-        strokeWidth={selected ? 80 : 50}
-      />
-      <text
-        x={0}
-        y={fontSize * 0.42}
-        textAnchor="middle"
-        fontSize={fontSize}
-        fontWeight={700}
-        fill="#1b6079"
-      >
-        {item.glyph}
-      </text>
-      {element.circuitId ? (
-        <circle
-          cx={element.w / 2}
-          cy={-element.h / 2}
-          r={Math.max(26, fontSize * 0.38)}
-          fill={circuitColor(element.circuitId, circuits)}
-          stroke="#ffffff"
-          strokeWidth={Math.max(10, fontSize * 0.12)}
-        />
-      ) : null}
-      {element.label ? (
-        <text
-          x={0}
-          y={element.h / 2 + fontSize * 1.1}
-          textAnchor="middle"
-          fontSize={fontSize * 0.8}
-          fill="#29446b"
-        >
-          {element.label}
-        </text>
-      ) : null}
-    </g>
-  );
-}
-
-function ElementProperties({
-  element,
-  canEdit,
-}: {
-  element: FloorElement;
-  canEdit: boolean;
-}) {
-  const apply = useEditorStore((s) => s.applyToElements);
-  const allElements = useEditorStore((s) => s.elements);
-  const circuitList = allElements.filter(
-    (el): el is CircuitElement => el.kind === "circuit",
-  );
-  const panelList = allElements.filter(
-    (el) => el.kind === "device" && el.deviceType === "panel",
-  );
-  const deviceList = allElements.filter((el) => el.kind === "device");
-  const disabled = !canEdit;
-
-  function commitLabel(value: string) {
-    if (disabled || element.kind !== "device") return;
-    apply([element.id], (el) => (el.kind === "device" ? { ...el, label: value } : el));
-  }
-
-  function commitNumber(
-    value: string,
-    update: (el: FloorElement) => FloorElement,
-  ) {
-    if (disabled) return;
-    const num = Number(value.replace(",", "."));
-    if (!Number.isFinite(num)) return;
-    apply([element.id], update);
-  }
-
-  if (element.kind === "device") {
-    const item = deviceCatalogItem(element.deviceType);
-    const numField = (
-      label: string,
-      value: number,
-      step: string,
-      update: (el: FloorElement, num: number) => FloorElement,
-    ) => (
-      <label key={label} className="block">
-        <span className="label">{label}</span>
-        <input
-          key={element.id + label + value}
-          type="number"
-          step={step}
-          defaultValue={value}
-          disabled={disabled}
-          onBlur={(e) => commitNumber(e.target.value, (el) => update(el, Number(e.target.value.replace(",", "."))))}
-          className="input"
-        />
-      </label>
-    );
-    return (
-      <div className="mt-2 space-y-3">
-        <p className="text-[13px] font-semibold text-ink-900">
-          {item.label} <span className="font-mono text-[11px] text-ink-400">({element.w}×{element.h} mm)</span>
-        </p>
-        <label className="block">
-          <span className="label">Nhãn thiết bị</span>
-          <input
-            key={element.id + element.label}
-            defaultValue={element.label}
-            disabled={disabled}
-            onBlur={(e) => commitLabel(e.target.value)}
-            className="input"
-          />
-        </label>
-        {numField("Công suất (W)", element.powerW ?? 0, "any", (el, num) =>
-          el.kind === "device" ? { ...el, powerW: num } : el,
-        )}
-        {numField("Điện áp (V)", element.voltageV ?? 220, "any", (el, num) =>
-          el.kind === "device" ? { ...el, voltageV: num } : el,
-        )}
-        {numField("Hệ số công suất cosφ", element.powerFactor ?? 0.85, "0.01", (el, num) =>
-          el.kind === "device" ? { ...el, powerFactor: num } : el,
-        )}
-        {numField("Độ cao lắp đặt (mm so với sàn)", element.mountingHeightMm ?? 300, "any", (el, num) =>
-          el.kind === "device" ? { ...el, mountingHeightMm: num } : el,
-        )}
-        <label className="block">
-          <span className="label">Thuộc lộ</span>
-          <select
-            key={element.id + (element.circuitId ?? "")}
-            defaultValue={element.circuitId ?? ""}
-            disabled={disabled}
-            onChange={(e) =>
-              apply([element.id], (el) =>
-                el.kind === "device" ? { ...el, circuitId: e.target.value || null } : el,
-              )
-            }
-            className="input cursor-pointer"
-          >
-            <option value="">Chưa thuộc lộ nào</option>
-            {circuitList.map((circuit) => (
-              <option key={circuit.id} value={circuit.id}>
-                {circuit.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        {element.deviceType === "panel" ? (
-          <>
-            {numField("Hệ số đồng thời của tủ", element.demandFactor ?? ELECTRICAL_CONFIG.demandFactorDefault, "0.01", (el, num) =>
-              el.kind === "device" ? { ...el, demandFactor: num } : el,
-            )}
-            <label className="block">
-              <span className="label">Tủ cha cấp nguồn</span>
-              <select
-                key={element.id + (element.parentPanelId ?? "")}
-                defaultValue={element.parentPanelId ?? ""}
-                disabled={disabled}
-                onChange={(e) =>
-                  apply([element.id], (el) =>
-                    el.kind === "device" ? { ...el, parentPanelId: e.target.value || null } : el,
-                  )
-                }
-                className="input cursor-pointer"
-              >
-                <option value="">Tủ tổng (không có tủ cha)</option>
-                {panelList
-                  .filter((panel) => panel.id !== element.id)
-                  .map((panel) => (
-                    <option key={panel.id} value={panel.id}>
-                      {panel.kind === "device" ? panel.label : panel.id}
-                    </option>
-                  ))}
-              </select>
-            </label>
-          </>
-        ) : null}
-        <p className="text-[12px] text-ink-400">
-          Góc xoay: {Math.round(element.rotation)}° — dùng nút “Xoay 45°” hoặc phím R.
-        </p>
-      </div>
-    );
-  }
-
-  if (element.kind === "door" || element.kind === "window") {
-    return (
-      <div className="mt-2 space-y-3">
-        <p className="text-[13px] font-semibold text-ink-900">
-          {element.kind === "door" ? "Cửa đi" : "Cửa sổ"}
-        </p>
-        <label className="block">
-          <span className="label">Chiều rộng thông thuỷ (mm)</span>
-          <input
-            key={element.id + element.width}
-            type="number"
-            min={50}
-            max={20000}
-            defaultValue={element.width}
-            disabled={disabled}
-            onBlur={(e) =>
-              commitNumber(e.target.value, (el) =>
-                el.kind === "door" || el.kind === "window" ? { ...el, width: Number(e.target.value) } : el,
-              )
-            }
-            className="input"
-          />
-        </label>
-        <p className="text-[12px] text-ink-400">
-          {element.hostWallId ? "Đã gắn vào tường gần nhất khi đặt." : "Đặt tự do (chưa gắn tường)."}
-        </p>
-      </div>
-    );
-  }
-
-  if (element.kind === "circuit") {
-    return (
-      <div className="mt-2 space-y-3">
-        <p className="text-[13px] font-semibold text-ink-900">Lộ điện</p>
-        <label className="block">
-          <span className="label">Tên lộ</span>
-          <input
-            key={element.id + element.name}
-            defaultValue={element.name}
-            disabled={disabled}
-            onBlur={(e) =>
-              apply([element.id], (el) =>
-                el.kind === "circuit" ? { ...el, name: e.target.value } : el,
-              )
-            }
-            className="input"
-            placeholder="VD: Lộ 1 — chiếu sáng phòng khách"
-          />
-        </label>
-        <label className="block">
-          <span className="label">Thuộc tủ điện</span>
-          <select
-            key={element.id + (element.panelId ?? "")}
-            defaultValue={element.panelId ?? ""}
-            disabled={disabled}
-            onChange={(e) =>
-              apply([element.id], (el) =>
-                el.kind === "circuit" ? { ...el, panelId: e.target.value || null } : el,
-              )
-            }
-            className="input cursor-pointer"
-          >
-            <option value="">Chưa thuộc tủ nào</option>
-            {panelList.map((panel) => (
-              <option key={panel.id} value={panel.id}>
-                {panel.kind === "device" ? panel.label : panel.id}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="block">
-          <span className="label">Pha</span>
-          <select
-            key={element.id + element.phase}
-            defaultValue={element.phase}
-            disabled={disabled}
-            onChange={(e) =>
-              apply([element.id], (el) =>
-                el.kind === "circuit" ? { ...el, phase: e.target.value as Phase | "" } : el,
-              )
-            }
-            className="input cursor-pointer"
-          >
-            <option value="">Chưa chọn pha</option>
-            <option value="A">Pha A</option>
-            <option value="B">Pha B</option>
-            <option value="C">Pha C</option>
-            <option value="3P">3 pha</option>
-          </select>
-        </label>
-        <label className="block">
-          <span className="label">Aptomat đặt tay (A) — để trống = tự chọn theo dòng tính</span>
-          <input
-            key={element.id + (element.breakerRatingA ?? "")}
-            type="number"
-            min={0}
-            defaultValue={element.breakerRatingA ?? ""}
-            disabled={disabled}
-            placeholder="Tự động"
-            onBlur={(e) =>
-              apply([element.id], (el) =>
-                el.kind === "circuit"
-                  ? { ...el, breakerRatingA: e.target.value ? Number(e.target.value) : null }
-                  : el,
-              )
-            }
-            className="input"
-          />
-        </label>
-        <label className="flex items-center gap-2 text-[13px] font-medium text-ink-700">
-          <input
-            type="checkbox"
-            defaultChecked={element.hasRcd}
-            disabled={disabled}
-            onChange={(e) =>
-              apply([element.id], (el) =>
-                el.kind === "circuit" ? { ...el, hasRcd: e.target.checked } : el,
-              )
-            }
-            className="h-4 w-4 accent-[#cf8412]"
-          />
-          Có RCD bảo vệ dòng rò cho lộ này
-        </label>
-        {element.legacyLoadW && element.legacyLoadW > 0 ? (
-          <p className="text-[12px] text-ink-400">
-            Tải nhập tay từ bản cũ: {element.legacyLoadW}W (chỉ dùng khi lộ chưa có thiết bị).
-          </p>
-        ) : null}
-        <button
-          type="button"
-          disabled={disabled}
-          onClick={() => {
-            const store = editorStore();
-            const memberIds = store.elements
-              .filter(
-                (el) =>
-                  (el.kind === "device" && el.circuitId === element.id) ||
-                  (el.kind === "wire" && el.circuitId === element.id),
-              )
-              .map((el) => el.id);
-            store.applyToElements(memberIds, (el) => {
-              if (el.kind === "device" || el.kind === "wire") return { ...el, circuitId: null };
-              return el;
-            });
-            store.deleteElements([element.id]);
-          }}
-          className="rounded-xl border border-danger-500/25 bg-white px-3 py-2 text-[12px] font-semibold text-danger-500 disabled:opacity-40"
-        >
-          Xoá lộ (thiết bị và dây trở về chưa thuộc lộ)
-        </button>
-      </div>
-    );
-  }
-
-  if (element.kind === "wire") {
-    const deviceOptions = deviceList.map((device) => ({
-      id: device.id,
-      label: device.kind === "device" ? device.label || deviceCatalogItem(device.deviceType).label : device.id,
-      x: device.kind === "device" ? device.x : 0,
-      y: device.kind === "device" ? device.y : 0,
-    }));
-    const setEndpoint = (which: "from" | "to", deviceId: string | null) => {
-      const device = deviceOptions.find((d) => d.id === deviceId);
-      editorStore().applyToElements([element.id], (el) => {
-        if (el.kind !== "wire") return el;
-        const points = el.points.map((p, index) => {
-          const isTarget =
-            (which === "from" && index === 0) ||
-            (which === "to" && index === el.points.length - 1);
-          return isTarget && device ? { x: device.x, y: device.y } : p;
-        });
-        return which === "from"
-          ? { ...el, points, fromDeviceId: deviceId }
-          : { ...el, points, toDeviceId: deviceId };
-      });
-    };
-    return (
-      <div className="mt-2 space-y-3">
-        <p className="text-[13px] font-semibold text-ink-900">
-          Dây — {(polylineLength(element.points) / 1000).toFixed(2)} m trên mặt bằng
-        </p>
-        <label className="block">
-          <span className="label">Thiết bị đầu dây</span>
-          <select
-            key={element.id + (element.fromDeviceId ?? "")}
-            defaultValue={element.fromDeviceId ?? ""}
-            disabled={disabled}
-            onChange={(e) => setEndpoint("from", e.target.value || null)}
-            className="input cursor-pointer"
-          >
-            <option value="">Đầu tự do</option>
-            {deviceOptions.map((device) => (
-              <option key={device.id} value={device.id}>{device.label}</option>
-            ))}
-          </select>
-        </label>
-        <label className="block">
-          <span className="label">Thiết bị cuối dây</span>
-          <select
-            key={element.id + (element.toDeviceId ?? "")}
-            defaultValue={element.toDeviceId ?? ""}
-            disabled={disabled}
-            onChange={(e) => setEndpoint("to", e.target.value || null)}
-            className="input cursor-pointer"
-          >
-            <option value="">Đầu tự do</option>
-            {deviceOptions.map((device) => (
-              <option key={device.id} value={device.id}>{device.label}</option>
-            ))}
-          </select>
-        </label>
-        <label className="block">
-          <span className="label">Thuộc lộ</span>
-          <select
-            key={element.id + (element.circuitId ?? "")}
-            defaultValue={element.circuitId ?? ""}
-            disabled={disabled}
-            onChange={(e) =>
-              apply([element.id], (el) =>
-                el.kind === "wire" ? { ...el, circuitId: e.target.value || null } : el,
-              )
-            }
-            className="input cursor-pointer"
-          >
-            <option value="">Chưa thuộc lộ nào</option>
-            {circuitList.map((circuit) => (
-              <option key={circuit.id} value={circuit.id}>{circuit.name}</option>
-            ))}
-          </select>
-        </label>
-        <label className="block">
-          <span className="label">Cao độ đi dây trên tường (mm)</span>
-          <input
-            key={element.id + element.routeHeightMm}
-            type="number"
-            min={0}
-            defaultValue={element.routeHeightMm || ELECTRICAL_CONFIG.defaultRouteHeightMm}
-            disabled={disabled}
-            onBlur={(e) =>
-              commitNumber(e.target.value, (el) =>
-                el.kind === "wire" ? { ...el, routeHeightMm: Number(e.target.value) } : el,
-              )
-            }
-            className="input"
-          />
-        </label>
-        <p className="text-[12px] leading-relaxed text-ink-400">
-          Tải của lộ tự tính từ các thiết bị thuộc lộ — không nhập watt trên dây.
-          Chiều dài tính cả đoạn lên/xuống từ độ cao lắp thiết bị tới cao độ đi dây.
-        </p>
-      </div>
-    );
-  }
-
-  if (element.kind === "image") {
-    return (
-      <div className="mt-2 space-y-3">
-        <p className="text-[13px] font-semibold text-ink-900">
-          Ảnh nền: <span className="font-normal text-ink-400">{element.name || "Không tên"}</span>
-        </p>
-        <label className="block">
-          <span className="label">Bề rộng thật của ảnh (mm)</span>
-          <input
-            key={element.id + element.w}
-            type="number"
-            min={100}
-            defaultValue={element.w}
-            disabled={disabled}
-            onBlur={(e) =>
-              apply([element.id], (el) =>
-                el.kind === "image" ? withImageWidth(el, Number(e.target.value)) : el,
-              )
-            }
-            className="input"
-          />
-        </label>
-        <p className="text-[12px] leading-relaxed text-ink-400">
-          Đo một đoạn chuẩn trên ảnh (ví dụ chiều dài phòng), nhập bề rộng thật
-          tương ứng của toàn ảnh — chiều cao tự co giãn theo tỷ lệ. Sau hiệu
-          chỉnh, vẽ tường đè lên ảnh để số hoá mặt bằng.
-        </p>
-      </div>
-    );
-  }
-
-  return (
-    <div className="mt-2 space-y-3">
-      <p className="text-[13px] font-semibold text-ink-900">
-        Tường — {Math.round(polylineLength(element.points))} mm
-      </p>
-      <label className="block">
-        <span className="label">Độ dày tường (mm)</span>
-        <input
-          key={element.id + element.thickness}
-          type="number"
-          min={0}
-          max={2000}
-          defaultValue={element.thickness}
-          disabled={disabled}
-          onBlur={(e) =>
-            commitNumber(e.target.value, (el) =>
-              el.kind === "wall" ? { ...el, thickness: Number(e.target.value) } : el,
-            )
-          }
-          className="input"
-        />
-      </label>
-      <p className="text-[12px] text-ink-400">
-        Kéo đầu mút không di chuyển được từng điểm — dùng chọn toàn bộ tường rồi kéo
-        để dịch chuyển cả đoạn.
-      </p>
-    </div>
   );
 }

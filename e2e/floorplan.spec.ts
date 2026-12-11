@@ -32,7 +32,7 @@ test("vẽ tường, đặt thiết bị và tự lưu bản vẽ", async ({ pag
 
   await page.getByText("Tạo dự án mới", { exact: true }).click();
   await page.getByLabel("Tên dự án").fill(projectName);
-  await page.getByRole("button", { name: "Tạo dự án" }).click();
+  await page.getByRole("button", { name: "Tạo dự án", exact: true }).click();
   await page.getByRole("heading", { name: projectName }).waitFor();
 
   await page.getByLabel("Tên tầng").fill("Tầng 1 — kiểm thử");
@@ -64,6 +64,20 @@ test("vẽ tường, đặt thiết bị và tự lưu bản vẽ", async ({ pag
   await worldClick(page, 1000, 1000);
   await worldClick(page, 2000, 1000);
 
+  // Phòng chữ nhật một thao tác + vẽ tường bằng cách gõ chiều dài đoạn.
+  await page.getByRole("button", { name: /Phòng chữ nhật/ }).click();
+  await worldClick(page, 4000, 3000);
+  await worldClick(page, 7000, 5000);
+  await expect(
+    page.locator('[data-testid="floorplan-canvas"] text').filter({ hasText: "6.0 m²" }).first(),
+  ).toBeVisible();
+
+  await page.getByRole("button", { name: /Vẽ tường/ }).click();
+  await worldClick(page, 5000, 5000);
+  await page.keyboard.type("2000");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+
   await expect(page.getByText(/Đã lưu v/)).toBeVisible({ timeout: 20_000 });
 
   const panel = page.getByTestId("electrical-panel");
@@ -75,7 +89,7 @@ test("vẽ tường, đặt thiết bị và tự lưu bản vẽ", async ({ pag
   await expect(
     page.locator('[data-testid="floorplan-canvas"] text').filter({ hasText: "3000" }).first(),
   ).toBeVisible();
-  await expect(page.getByText(/5 đối tượng/)).toBeVisible();
+  await expect(page.getByText(/8 đối tượng/)).toBeVisible();
   await expect(page.getByTestId("electrical-panel").getByText(/Lộ 1/).first()).toBeVisible();
 
   const downloadPromise = page.waitForEvent("download");
@@ -120,4 +134,24 @@ test("vẽ tường, đặt thiết bị và tự lưu bản vẽ", async ({ pag
   await page.getByRole("button", { name: "Xóa dự án" }).click();
   await page.waitForURL("**/du-an");
   await expect(page.getByText(projectName)).toHaveCount(0);
+});
+
+test("tạo dự án mẫu căn hộ và đi điện có sẵn", async ({ page }) => {
+  await page.goto("/dang-nhap");
+  await page.getByRole("button", { name: "Đăng nhập admin demo" }).click();
+  await page.waitForURL("**/du-an");
+
+  await page.getByRole("button", { name: "Tạo dự án mẫu" }).first().click();
+  await page.getByRole("heading", { name: "Căn hộ 2 phòng ngủ (mẫu)" }).waitFor();
+  await expect(page.getByTestId("floorplan-canvas")).toBeVisible();
+  await expect(
+    page.getByTestId("electrical-panel").getByText(/Lộ chiếu sáng/).first(),
+  ).toBeVisible();
+  await expect(
+    page.locator('[data-testid="floorplan-canvas"] text').filter({ hasText: "Phòng khách" }).first(),
+  ).toBeVisible();
+
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Xóa dự án" }).click();
+  await page.waitForURL("**/du-an");
 });

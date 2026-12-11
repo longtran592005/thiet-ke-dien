@@ -1,16 +1,25 @@
 import { describe, expect, it } from "vitest";
 import {
+  alignElements,
   distance,
   duplicateElements,
+  mirrorElements,
   placeOpeningOnWalls,
   pointToSegment,
   polylineLength,
+  roomAreaM2,
   rotateElement,
   snapPoint,
   translateElement,
+  wallVisibleSegments,
   type WallElement,
 } from "./model";
 import { floorDataSchema } from "./schema";
+import {
+  apartmentTemplate,
+  officeTemplate,
+  workshopTemplate,
+} from "./templates";
 
 const wall: WallElement = {
   id: "w1",
@@ -113,5 +122,83 @@ describe("schema dữ liệu bản vẽ", () => {
 
     const tooMany = Array.from({ length: 2001 }, (_, i) => ({ ...wall, id: `w${i}` }));
     expect(floorDataSchema.safeParse({ elements: tooMany }).success).toBe(false);
+  });
+});
+
+describe("khoét tường, đối xứng, căn hàng và phòng", () => {
+  it("khoét khoảng cửa khỏi đoạn tường chủ", () => {
+    const straight: WallElement = {
+      id: "wt",
+      kind: "wall",
+      thickness: 200,
+      points: [
+        { x: 0, y: 0 },
+        { x: 4000, y: 0 },
+      ],
+    };
+    const segments = wallVisibleSegments(straight, [
+      {
+        id: "door1",
+        kind: "door",
+        x: 2000,
+        y: 0,
+        width: 1000,
+        angle: 0,
+        hostWallId: "wt",
+      },
+    ]);
+    expect(segments).toHaveLength(2);
+    expect(segments[0].b.x).toBe(1500);
+    expect(segments[1].a.x).toBe(2500);
+  });
+
+  it("đối xứng qua trục đứng tại tâm hình bao", () => {
+    const mirrored = mirrorElements([wall], ["w1"]);
+    const mirroredWall = mirrored[0];
+    expect(mirroredWall.kind).toBe("wall");
+    if (mirroredWall.kind === "wall") {
+      // Tâm trung bình của tường cũ x=2000; điểm 0 → 4000, điểm 3000 → 1000.
+      expect(mirroredWall.points[0].x).toBe(4000);
+      expect(mirroredWall.points[1].x).toBe(1000);
+    }
+  });
+
+  it("căn trái đưa mọi tâm về cùng một cột x nhỏ nhất", () => {
+    const a: WallElement = {
+      id: "a",
+      kind: "wall",
+      thickness: 200,
+      points: [
+        { x: 1000, y: 0 },
+        { x: 2000, y: 0 },
+      ],
+    };
+    const aligned = alignElements([wall, a], ["w1", "a"], "left");
+    const alignedWall = aligned.find((el) => el.id === "w1");
+    expect(alignedWall?.kind).toBe("wall");
+    // Tâm tường w1 x=2000, tâm a x=1500 → w1 dịch trái 500.
+    if (alignedWall?.kind === "wall") expect(alignedWall.points[0].x).toBe(-500);
+  });
+
+  it("diện tích phòng theo m²", () => {
+    expect(
+      roomAreaM2({ id: "r1", kind: "room", x: 2000, y: 1500, w: 4000, h: 3000, name: "Khách" }),
+    ).toBe(12);
+  });
+});
+
+describe("ba dự án mẫu", () => {
+  it("mỗi mẫu có tường, phòng/trang thiết bị, lộ và schema hợp lệ", () => {
+    for (const build of [apartmentTemplate, officeTemplate, workshopTemplate]) {
+      const data = build();
+      expect(floorDataSchema.safeParse(data).success).toBe(true);
+      expect(data.elements.some((el) => el.kind === "wall")).toBe(true);
+      expect(data.elements.some((el) => el.kind === "circuit")).toBe(true);
+      expect(data.elements.some((el) => el.kind === "device")).toBe(true);
+      expect(data.elements.some((el) => el.kind === "wire")).toBe(true);
+    }
+    expect(
+      apartmentTemplate().elements.some((el) => el.kind === "room"),
+    ).toBe(true);
   });
 });

@@ -41,7 +41,7 @@ test("quyền sở hữu dự án và quản trị tài khoản (đặt lại m�
   await loginDemo(page);
   await page.getByText("Tạo dự án mới", { exact: true }).click();
   await page.getByLabel("Tên dự án").fill(projectName);
-  await page.getByRole("button", { name: "Tạo dự án" }).click();
+  await page.getByRole("button", { name: "Tạo dự án", exact: true }).click();
   await page.getByRole("heading", { name: projectName }).waitFor();
   const projectUrl = page.url();
 

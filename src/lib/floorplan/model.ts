@@ -44,7 +44,23 @@ export type DeviceType =
   | "fan"
   | "ac"
   | "panel"
-  | "breaker";
+  | "breaker"
+  | "tv"
+  | "fridge"
+  | "washer"
+  | "water-heater"
+  | "cooktop"
+  | "motor"
+  | "bed"
+  | "desk"
+  | "chair"
+  | "sofa"
+  | "wardrobe"
+  | "toilet"
+  | "sink"
+  | "shower"
+  | "table"
+  | "custom";
 
 export type DeviceElement = {
   id: string;
@@ -126,7 +142,19 @@ export type ImageElement = {
   name: string;
 };
 
-export type FloorElement = WallElement | DoorElement | WindowElement | DeviceElement | WireElement | ImageElement | CircuitElement;
+export type RoomElement = {
+  id: string;
+  kind: "room";
+  /** Tâm hình chữ nhật phòng (mm). */
+  x: number;
+  y: number;
+  /** Kích thước phòng (mm) — diện tích suy ra từ w×h. */
+  w: number;
+  h: number;
+  name: string;
+};
+
+export type FloorElement = WallElement | DoorElement | WindowElement | DeviceElement | WireElement | ImageElement | CircuitElement | RoomElement;
 
 export type FloorData = {
   elements: FloorElement[];
@@ -140,6 +168,7 @@ export type DeviceCatalogItem = {
   w: number;
   h: number;
   glyph: string;
+  category: "dien" | "noithat";
   powerW: number;
   voltageV: number;
   powerFactor: number;
@@ -167,11 +196,47 @@ export const DEVICE_CATALOG: DeviceCatalogItem[] = (
     { type: "ac", label: "Điều hoà", w: 800, h: 280, glyph: "ĐH" },
     { type: "panel", label: "Tủ điện (tủ phân phối)", w: 600, h: 400, glyph: "TB" },
     { type: "breaker", label: "Aptomat nhánh", w: 140, h: 200, glyph: "CB" },
+    { type: "tv", label: "Tivi", w: 1200, h: 200, glyph: "TV" },
+    { type: "fridge", label: "Tủ lạnh", w: 700, h: 700, glyph: "TL" },
+    { type: "washer", label: "Máy giặt", w: 600, h: 600, glyph: "MG" },
+    { type: "water-heater", label: "Bình nóng lạnh", w: 600, h: 400, glyph: "BNL" },
+    { type: "cooktop", label: "Bếp từ/điện", w: 600, h: 600, glyph: "BT" },
+    { type: "motor", label: "Động cơ/máy sản xuất", w: 500, h: 500, glyph: "M" },
   ] as const
-).map((item) => ({ ...item, ...catalogDefaults(item.type) }));
+).map((item) => ({
+  category: "dien" as const,
+  ...item,
+  ...catalogDefaults(item.type),
+}));
 
 export function deviceCatalogItem(type: DeviceType): DeviceCatalogItem {
-  return DEVICE_CATALOG.find((item) => item.type === type) ?? DEVICE_CATALOG[0];
+  return (
+    DEVICE_CATALOG.find((item) => item.type === type) ??
+    FURNITURE_CATALOG.find((item) => item.type === type) ??
+    DEVICE_CATALOG[0]
+  );
+}
+
+export const FURNITURE_CATALOG: DeviceCatalogItem[] = (
+  [
+    { type: "bed", label: "Giường", w: 1600, h: 2000, glyph: "G" },
+    { type: "desk", label: "Bàn làm việc", w: 1200, h: 600, glyph: "B" },
+    { type: "chair", label: "Ghế", w: 450, h: 450, glyph: "Gh" },
+    { type: "sofa", label: "Sofa", w: 2000, h: 900, glyph: "SF" },
+    { type: "wardrobe", label: "Tủ quần áo", w: 1800, h: 600, glyph: "TA" },
+    { type: "toilet", label: "Bồn cầu (WC)", w: 700, h: 450, glyph: "WC" },
+    { type: "sink", label: "Lavabo", w: 600, h: 500, glyph: "Lv" },
+    { type: "shower", label: "Buồng tắm sen", w: 800, h: 800, glyph: "ST" },
+    { type: "table", label: "Bàn ăn", w: 1600, h: 900, glyph: "BA" },
+  ] as const
+).map((item) => ({
+  category: "noithat" as const,
+  ...item,
+  ...catalogDefaults(item.type),
+}));
+
+export function roomAreaM2(room: RoomElement): number {
+  return (room.w * room.h) / 1_000_000;
 }
 
 export function createElementId(): string {
@@ -274,7 +339,7 @@ export function elementCenter(element: FloorElement): Point {
 }
 
 export function rotateElement(element: FloorElement, degrees: number): FloorElement {
-  if (element.kind === "circuit") return element;
+  if (element.kind === "circuit" || element.kind === "room") return element;
   const center = elementCenter(element);
   if (element.kind === "wall" || element.kind === "wire") {
     return {
@@ -361,6 +426,129 @@ export function translateElementsWithAttachments(
       return isFrom || isTo ? { x: point.x + dx, y: point.y + dy } : point;
     });
     return { ...element, points };
+  });
+}
+
+/**
+ * Các đoạn tường còn nhìn thấy sau khi khoét lỗ cửa gắn trên tường đó.
+ * Khoảng cửa được tính theo chiều dài tích luỹ dọc tim tường.
+ */
+export function wallVisibleSegments(
+  wall: WallElement,
+  openings: (DoorElement | WindowElement)[],
+): { a: Point; b: Point }[] {
+  const cuts: { from: number; to: number }[] = [];
+  let total = 0;
+  const cumulative: number[] = [0];
+  for (let i = 1; i < wall.points.length; i += 1) {
+    total += distance(wall.points[i - 1], wall.points[i]);
+    cumulative.push(total);
+  }
+
+  for (const opening of openings) {
+    if (opening.hostWallId !== wall.id) continue;
+    // Chiếu tâm cửa lên tim tường để tìm vị trí dọc theo chiều dài.
+    let bestAlong = 0;
+    let bestDist = Infinity;
+    for (let i = 1; i < wall.points.length; i += 1) {
+      const projection = pointToSegment(
+        { x: opening.x, y: opening.y },
+        wall.points[i - 1],
+        wall.points[i],
+      );
+      if (projection.distance < bestDist) {
+        bestDist = projection.distance;
+        bestAlong = cumulative[i - 1] + projection.t * distance(wall.points[i - 1], wall.points[i]);
+      }
+    }
+    cuts.push({
+      from: Math.max(0, bestAlong - opening.width / 2),
+      to: Math.min(total, bestAlong + opening.width / 2),
+    });
+  }
+
+  if (cuts.length === 0 || total === 0) {
+    const segments: { a: Point; b: Point }[] = [];
+    for (let i = 1; i < wall.points.length; i += 1) {
+      segments.push({ a: wall.points[i - 1], b: wall.points[i] });
+    }
+    return segments;
+  }
+
+  cuts.sort((a, b) => a.from - b.from);
+  const pointAt = (along: number): Point => {
+    for (let i = 1; i < wall.points.length; i += 1) {
+      if (along <= cumulative[i]) {
+        const segLen = cumulative[i] - cumulative[i - 1];
+        const t = segLen === 0 ? 0 : (along - cumulative[i - 1]) / segLen;
+        return {
+          x: wall.points[i - 1].x + (wall.points[i].x - wall.points[i - 1].x) * t,
+          y: wall.points[i - 1].y + (wall.points[i].y - wall.points[i - 1].y) * t,
+        };
+      }
+    }
+    return wall.points[wall.points.length - 1];
+  };
+
+  const visible: { a: Point; b: Point }[] = [];
+  let cursor = 0;
+  for (const cut of cuts) {
+    if (cut.from > cursor) visible.push({ a: pointAt(cursor), b: pointAt(cut.from) });
+    cursor = Math.max(cursor, cut.to);
+  }
+  if (cursor < total) visible.push({ a: pointAt(cursor), b: pointAt(total) });
+  return visible.filter((seg) => distance(seg.a, seg.b) > 1);
+}
+
+/** Đối xứng các phần tử đã chọn qua trục đứng tại tâm hình bao của chúng. */
+export function mirrorElements(
+  elements: FloorElement[],
+  ids: string[],
+): FloorElement[] {
+  const selected = elements.filter((el) => ids.includes(el.id));
+  if (selected.length === 0) return elements;
+  const centers = selected.map(elementCenter);
+  const cx = (Math.min(...centers.map((c) => c.x)) + Math.max(...centers.map((c) => c.x))) / 2;
+  const mirrorX = (x: number) => 2 * cx - x;
+
+  return elements.map((element) => {
+    if (!ids.includes(element.id)) return element;
+    if (element.kind === "wall" || element.kind === "wire") {
+      return { ...element, points: element.points.map((p) => ({ x: mirrorX(p.x), y: p.y })) };
+    }
+    if (element.kind === "device" || element.kind === "image") {
+      return { ...element, x: mirrorX(element.x), rotation: (180 - element.rotation) % 360 };
+    }
+    if (element.kind === "room") {
+      return { ...element, x: mirrorX(element.x) };
+    }
+    if (element.kind === "door" || element.kind === "window") {
+      return { ...element, x: mirrorX(element.x), angle: 180 - element.angle };
+    }
+    return element;
+  });
+}
+
+export type AlignMode = "left" | "top";
+
+/** Căn tâm các phần tử đã chọn về một hàng dọc (trái nhất) hoặc hàng ngang (trên nhất). */
+export function alignElements(
+  elements: FloorElement[],
+  ids: string[],
+  mode: AlignMode,
+): FloorElement[] {
+  const selected = elements.filter((el) => ids.includes(el.id) && el.kind !== "circuit");
+  if (selected.length === 0) return elements;
+  const centers = selected.map(elementCenter);
+  const targetX = Math.min(...centers.map((c) => c.x));
+  const targetY = Math.min(...centers.map((c) => c.y));
+
+  return elements.map((element) => {
+    if (!ids.includes(element.id) || element.kind === "circuit") return element;
+    const center = elementCenter(element);
+    const dx = mode === "left" ? targetX - center.x : 0;
+    const dy = mode === "top" ? targetY - center.y : 0;
+    return translateElement(element, dx, dy);
   });
 }
 
@@ -477,7 +665,7 @@ export function dataBounds(data: FloorData): { minX: number; minY: number; maxX:
         maxX = Math.max(maxX, p.x);
         maxY = Math.max(maxY, p.y);
       }
-    } else if (element.kind === "device" || element.kind === "image") {
+    } else if (element.kind === "device" || element.kind === "image" || element.kind === "room") {
       minX = Math.min(minX, element.x - element.w / 2);
       minY = Math.min(minY, element.y - element.h / 2);
       maxX = Math.max(maxX, element.x + element.w / 2);
