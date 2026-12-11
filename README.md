@@ -137,11 +137,34 @@ cookie, **không** phải lớp bảo mật. Vai trò lạ luôn bị hạ về 
   cũng không bỏ qua được mã mời.
 - Sai mật khẩu **5 lần** → khoá tạm **15 phút**. Bộ đếm lưu trong bảng
   `login_attempts` nên dùng chung giữa các instance serverless.
+- **Hạn chế đã biết (Giai đoạn 1):** khoá đăng nhập hiện tính **theo email**; địa chỉ
+  IP chỉ được ghi lại để đối soát, chưa tham gia quyết định khoá. Kẻ tấn công biết
+  email nạn nhân có thể cố tình nhập sai 5 lần để khoá tài khoản đó 15 phút
+  (từ chối dịch vụ mức tài khoản). Cần siết ở Giai đoạn 1.1 (ví dụ khoá theo
+  email + IP, hoặc CAPTCHA/delay tăng dần) trước khi mở cho nhiều người dùng.
+- Quản trị viên đổi được **vai trò** người dùng; **khoá tài khoản** và **đặt lại mật
+  khẩu** từ trang quản trị **chưa có** ở Giai đoạn 1 (đề xuất Giai đoạn 1.1).
 - Better Auth có rate limit riêng, lưu trong bảng `rate_limit`.
 - Mật khẩu do Better Auth băm (scrypt); ứng dụng không lưu mật khẩu thô.
 - Không dùng cấu hình cứng cho secret; mọi secret chỉ nằm trong biến môi trường.
 
 ## Triển khai lên Vercel
+
+### 0. Đẩy mã nguồn lên GitHub (từ máy của bạn)
+
+Repo GitHub còn trống và nhánh local `main` đã trỏ vào bản Giai đoạn 1. Từ thư mục
+dự án, chạy (lần đầu cần đăng nhập GitHub qua trình duyệt/Git Credential Manager):
+
+```powershell
+git push -u origin main
+git push origin phase-1-nen-tang   # tuỳ chọn: giữ thêm nhánh giai đoạn
+```
+
+**Không force push.** Nếu lệnh bị từ chối vì remote đã có lịch sử khác, dừng lại và
+báo nguyên nhân — không dùng `--force`.
+
+Mỗi pull request và mỗi lần push lên `main` sẽ tự chạy CI
+(`.github/workflows/ci.yml`): lint → typecheck → unit test → build.
 
 ### 1. Tạo database Neon cho từng môi trường
 
@@ -158,52 +181,80 @@ Neon cung cấp sẵn các biến:
 Gắn database vào đúng môi trường (Production/Preview) trong phần **Environment
 Variables**.
 
-### 2. Thêm biến môi trường còn lại
+### 2. Thêm biến môi trường cho từng môi trường
 
-```bash
-vercel env add BETTER_AUTH_SECRET production
-vercel env add BETTER_AUTH_URL production      # https://<ten-mien-cua-ban>
-vercel env add BETTER_AUTH_TRUSTED_ORIGINS production
-vercel env add ADMIN_EMAIL production
-vercel env add ADMIN_PASSWORD production
-vercel env add ADMIN_NAME production
-```
+Vào Vercel → dự án → **Settings → Environment Variables**, thêm từng biến với đúng
+phạm vi **Production** hoặc **Preview**. Production và Preview dùng hai database
+Neon khác nhau nên mọi chuỗi kết nối/secret dưới đây cũng khác nhau theo môi trường.
 
-Với **Preview**, đặt `BETTER_AUTH_URL` là URL preview cố định của dự án
-(`https://<du-an>-git-<nhanh>-<team>.vercel.app`) hoặc thêm các origin preview vào
-`BETTER_AUTH_TRUSTED_ORIGINS`. `BETTER_AUTH_SECRET` của Preview phải **khác**
-Production.
+| Biến | Ý nghĩa | Lấy ở đâu |
+| ---- | ------- | --------- |
+| `DATABASE_URL` | Kết nối runtime của ứng dụng (có pooler) | Neon → database tương ứng → Connection details → **Pooled connection**. Production dùng chuỗi của DB Production, Preview dùng chuỗi của DB Preview |
+| `DATABASE_URL_UNPOOLED` | Kết nối trực tiếp, dùng cho `drizzle-kit migrate` | Cùng màn hình Neon → **Direct connection** (không có `-pooler`). Chỉ dùng khi chạy migration từ máy, không cần thiết ở runtime |
+| `BETTER_AUTH_SECRET` | Khoá ký phiên đăng nhập (≥ 32 byte) | Tự sinh bằng lệnh ở mục 3 bên dưới. **Mỗi môi trường một giá trị** |
+| `BETTER_AUTH_URL` | URL công khai của ứng dụng | Production: `https://<miền-của-bạn>`. Preview: để trống (ứng dụng tự suy từ request) hoặc đặt URL preview cố định; nếu đăng nhập báo “Invalid origin” thì bổ sung origin cụ thể ở biến dưới |
+| `BETTER_AUTH_TRUSTED_ORIGINS` | Origin được phép gọi API đăng nhập (chống CSRF) | Preview: mẫu wildcard `https://*-<team-slug>.vercel.app` (thay `<team-slug>` bằng slug team Vercel thật, xem URL preview đầu tiên). Production: để trống nếu chỉ dùng miền chính |
+| `BLOB_READ_WRITE_TOKEN` | Token Vercel Blob (tải tệp riêng tư) | Vercel → Storage → Blob. Chỉ cần từ Giai đoạn 2 |
+
+`ADMIN_EMAIL` / `ADMIN_PASSWORD` / `ADMIN_NAME` chỉ dùng khi chạy script tạo admin
+(mục 3) — đặt tạm trong phiên PowerShell, **không** lưu lâu dài trên Vercel.
 
 `BLOB_READ_WRITE_TOKEN` sẽ được thêm ở giai đoạn 2 khi bật Vercel Blob. Blob dùng
 quyền **private**; tệp được tải trực tiếp từ trình duyệt bằng token tạm (giới hạn
 4,5 MB thân request của hàm Vercel).
 
-### 3. Chạy migration trên database thật
+### 3. Chạy migration và tạo admin trên Neon (Production, rồi Preview)
 
-Chạy một lần từ máy (trỏ vào database production):
+Chạy từ máy, trong thư mục dự án. Cần cài đủ devDependencies (`drizzle-kit` và
+driver `postgres` nằm ở devDependencies nên không dùng `npm ci --omit=dev`).
 
-```bash
-DATABASE_URL_UNPOOLED="postgresql://...neon.tech/..." npm run db:migrate
-DATABASE_URL_UNPOOLED="postgresql://..." ADMIN_EMAIL="..." ADMIN_PASSWORD="..." npm run db:seed-admin
-```
-
-Windows PowerShell:
+Sinh secret (mỗi môi trường một lần):
 
 ```powershell
-$env:DATABASE_URL_UNPOOLED="postgresql://...neon.tech/..."
-$env:ADMIN_EMAIL="admin@congty.vn"
-$env:ADMIN_PASSWORD="MatKhauManh123"
+node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
+```
+
+Production — thay `<...>` bằng chuỗi **Direct connection** của DB Production:
+
+```powershell
+npm ci
+$env:DATABASE_URL_UNPOOLED = "postgresql://<user>:<pass>@<host>-<...>...neon.tech/<db>?sslmode=require"
 npm run db:migrate
+$env:ADMIN_EMAIL = "admin@congty.vn"
+$env:ADMIN_PASSWORD = "<mat-khau-admin-manh>"
+$env:ADMIN_NAME = "Quản trị viên"
 npm run db:seed-admin
+Remove-Item Env:DATABASE_URL_UNPOOLED
+Remove-Item Env:ADMIN_PASSWORD
 ```
 
-Sau đó đổi mật khẩu admin hoặc tạo tài khoản riêng và hạ quyền tài khoản khởi tạo.
+Preview — lặp lại y hệt với chuỗi Direct connection của **DB Preview** và mật khẩu
+admin của Preview (email có thể giống Production vì hai database tách biệt):
 
-### 4. Deploy
-
-```bash
-vercel --prod
+```powershell
+$env:DATABASE_URL_UNPOOLED = "postgresql://<user>:<pass>@<host-preview>...neon.tech/<db-preview>?sslmode=require"
+npm run db:migrate
+$env:ADMIN_PASSWORD = "<mat-khau-admin-preview>"
+npm run db:seed-admin
+Remove-Item Env:DATABASE_URL_UNPOOLED
+Remove-Item Env:ADMIN_PASSWORD
 ```
+
+Lưu ý:
+
+- `db:seed-admin` chạy lại được: nếu tài khoản đã tồn tại, script chỉ nâng vai trò
+  lên `admin`, không đổi mật khẩu.
+- Các biến `$env:` chỉ có hiệu lực trong phiên PowerShell hiện tại; đóng cửa sổ là mất.
+- Sau khi tạo xong, đăng nhập bằng tài khoản admin, đổi mật khẩu/tạo tài khoản riêng
+  rồi hạ quyền tài khoản khởi tạo nếu muốn.
+
+### 4. Import dự án vào Vercel (giao diện web)
+
+1. Vercel → **Add New → Project** → Import repo `thiet-ke-dien`. Framework được nhận
+   diện là **Next.js**, Root Directory giữ nguyên `./`.
+2. Trước lần deploy đầu, thêm các biến ở mục 2 cho đúng phạm vi Production/Preview
+   (đổi biến môi trường xong phải **Redeploy** ở mục Deployments thì bản mới nhận).
+3. Bấm Deploy. URL Production dùng để kiểm tra mục 5.
 
 `vercel.json` chỉ khai báo framework và region:
 
@@ -215,12 +266,19 @@ vercel --prod
 }
 ```
 
-Kiểm tra sau khi deploy:
+### 5. Kiểm tra trên URL thật sau khi deploy
 
-1. Mở `/dang-nhap`, đăng nhập bằng tài khoản admin.
-2. Tạo dự án, xem chi tiết, đổi tên và xoá dự án.
-3. Vào `/quan-tri`, tạo mã mời, đăng ký một tài khoản mới bằng mã đó.
-4. Đăng nhập bằng tài khoản `viewer` (nếu có) và xác nhận không sửa được dự án.
+Phần này **chưa có bằng chứng** cho tới khi dự án được deploy thật và có URL
+Production — không thay bằng kết quả chạy local. Khi có URL, kiểm tra lần lượt:
+
+1. Mở `/dang-nhap`, đăng nhập bằng tài khoản admin vừa tạo ở mục 3.
+2. Đăng ký thử bằng mã mời sai → phải bị từ chối với thông báo “Mã mời không hợp lệ”.
+3. Tạo dự án, xem chi tiết, đổi tên và xoá dự án (kèm hộp xác nhận xoá).
+4. Vào `/quan-tri`, tạo mã mời vai trò `viewer`, đăng ký tài khoản viewer; đăng nhập
+   bằng tài khoản đó và xác nhận: xem được danh sách/chi tiết dự án nhưng **không**
+   tạo, đổi tên hay xoá được (cả nút bấm lẫn thao tác gọi thẳng đều bị chặn ở server).
+5. Gửi URL Production cho người phát triển để kiểm tra lại bốn mục trên trên môi
+   trường thật và ghi kết quả.
 
 ### Kiểm thử trước khi phát hành
 

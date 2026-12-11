@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - "phase-*"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Lint, typecheck, test, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    env:
+      # Giá trị giả chỉ để build không cần DB thật; test đơn vị không chạm DB.
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/thiet_ke_dien_ci
+      BETTER_AUTH_SECRET: ci-dummy-secret-not-for-production-0000000000
+      BETTER_AUTH_URL: http://localhost:3000
+
+    steps:
+      - name: Lấy mã nguồn
+        uses: actions/checkout@v4
+
+      - name: Cài Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Cài phụ thuộc
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Kiểm tra kiểu TypeScript
+        run: npm run typecheck
+
+      - name: Unit test
+        run: npm test
+
+      - name: Build production
+        run: npm run build
